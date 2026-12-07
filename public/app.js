@@ -236,7 +236,9 @@ function itemCards(items, trip) {
       '<h3>' + esc(item.title) + '</h3>' + (info ? '<p>' + esc(info) + '</p>' : '') +
       (item.note ? '<p class="item-note">' + esc(item.note) + '</p>' : '') +
       '<div class="item-links">' +
-      (!expense ? externalLink(placeMapLink(item, trip.destination), 'Google Maps', 'map-text-link') : '') +
+      (!expense ? externalLink(placeMapLink(item, trip.destination), 'Google Maps', 'map-text-link') +
+        externalLink('https://www.tiktok.com/search?' + new URLSearchParams({ q: item.title }),
+          'ค้นหาใน TikTok', 'map-text-link') : '') +
       (link && !isMapsLink(link) ? externalLink(link, 'เปิดลิงก์') : '') +
       '</div></div><div class="item-actions">' +
       (expense ? '<strong class="item-amount">' + money(item.amount_cents, item.currency) + '</strong>' : '') +
