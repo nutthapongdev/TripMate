@@ -68,3 +68,34 @@ test('requires account credentials and same-origin writes, keeping tokens off th
   });
   assert.equal(trip.result.title, 'Japan');
 });
+
+test('resolves map share redirects without following an unapproved host', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.redirect, 'manual');
+    calls.push(url);
+    const location = url.endsWith('Allowed')
+      ? 'https://www.google.com/maps/place/Fuji/data=!3d35.36!4d138.73'
+      : 'https://example.com/maps?q=35.36,138.73';
+    return new Response(null, { status: 302, headers: { location } });
+  });
+
+  const fromLong = await request('mapLocation', {
+    method: 'POST', body: { link: 'https://www.google.com/maps/search/?api=1&query=35.36%2C138.73' },
+  });
+  assert.deepEqual(fromLong.result.position, { latitude: 35.36, longitude: 138.73 });
+  assert.equal(calls.length, 0);
+  const fromShort = await request('mapLocation', {
+    method: 'POST', body: { link: 'https://maps.app.goo.gl/Allowed' },
+  });
+  assert.deepEqual(fromShort.result.position, fromLong.result.position);
+  const blocked = await request('mapLocation', {
+    method: 'POST', body: { link: 'https://maps.app.goo.gl/Blocked' },
+  });
+  assert.equal(blocked.result.position, null);
+  const site = await request('mapLocation', {
+    method: 'POST', body: { link: 'https://example.com/maps?q=35.36,138.73' },
+  });
+  assert.equal(site.result.position, null);
+  assert.deepEqual(calls, ['https://maps.app.goo.gl/Allowed', 'https://maps.app.goo.gl/Blocked']);
+});

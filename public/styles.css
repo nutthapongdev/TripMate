@@ -145,6 +145,44 @@ dialog::backdrop { background: #102a23a0; }
 .form-fields label { min-width: 0; font-size: .9rem; font-weight: 690; }
 .form-fields input, .form-fields textarea, .form-fields select { color: var(--ink); width: 100%; min-width: 0; min-height: 44px; padding: 8px 9px; border: 1px solid #bbc8bc; border-radius: 7px; font-size: 1rem; font-weight: 400; background: white; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.picker-field { display: grid; gap: 5px; min-width: 0; }
+.picker-label { font-size: .9rem; font-weight: 690; }
+.picker-trigger { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 46px; min-width: 0; padding: 7px 10px; text-align: start; border: 1px solid #bbc8bc; border-radius: 7px; color: var(--ink); background: #fff; }
+.picker-trigger:hover, .picker-trigger[aria-expanded="true"] { border-color: var(--pine); background: #f3f8f3; }
+.picker-trigger[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--pine); }
+.picker-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.picker-symbol { position: relative; flex: 0 0 16px; height: 16px; color: var(--pine); border: 1.5px solid currentColor; }
+.picker-symbol.date { border-radius: 3px; margin-top: 2px; }
+.picker-symbol.date::before { content: ''; position: absolute; inset: 3px 0 auto; border-top: 1px solid currentColor; }
+.picker-symbol.date::after { content: ''; position: absolute; inset: -3px 3px auto; height: 4px; border-inline: 1.5px solid currentColor; }
+.picker-symbol.time { border-radius: 50%; }
+.picker-symbol.time::after { content: ''; position: absolute; left: 50%; top: 3px; width: 4px; height: 5px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; }
+.picker-panel { width: min(100%, 360px); margin: 1px 0 2px; padding: 11px; border: 1px solid #bacebe; border-radius: 11px; background: #f8faf4; box-shadow: 0 5px 17px #244b331b; }
+.picker-panel[data-kind="time"] { justify-self: end; }
+.picker-heading, .picker-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.picker-heading { color: var(--pine-dark); font-size: 1rem; }
+.picker-heading > span { color: var(--muted); font-size: .83rem; }
+.calendar-nav { display: flex; gap: 5px; }
+.calendar-nav button, .calendar-day, .clock-presets button { color: var(--pine-dark); border: 1px solid transparent; border-radius: 7px; background: transparent; }
+.calendar-nav button { display: grid; place-items: center; min-width: 38px; min-height: 38px; border-color: #cedbd0; background: #fff; font-size: 1.37rem; line-height: 1; }
+.calendar-nav button:disabled, .calendar-day:disabled { cursor: default; opacity: .42; }
+.calendar-table { width: 100%; table-layout: fixed; margin: 4px 0 2px; border-spacing: 2px; text-align: center; }
+.calendar-table th { padding: 4px 0; color: var(--muted); font-size: .76rem; font-weight: 700; }
+.calendar-table td { padding: 0; }
+.calendar-day { width: 100%; min-height: 36px; padding: 0; font-size: .86rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.calendar-day.outside { color: #5b685d; opacity: .64; }
+.calendar-day[aria-current="date"] { border-color: #7c9f89; }
+.calendar-day[aria-pressed="true"], .clock-presets button[aria-pressed="true"] { background: var(--pine); color: #fff; opacity: 1; }
+.calendar-day:hover:not(:disabled):not([aria-pressed="true"]), .calendar-nav button:hover:not(:disabled), .clock-presets button:hover:not([aria-pressed="true"]) { background: var(--mint); }
+.picker-footer { justify-content: flex-end; margin-top: 3px; }
+.clock-fields { display: grid; grid-template-columns: minmax(0, 1fr) 15px minmax(0, 1fr); align-items: end; margin-block: 8px 11px; gap: 6px; }
+.clock-fields label { color: var(--muted); font-size: .8rem; }
+.clock-fields > span { padding-bottom: 12px; color: var(--pine); justify-self: center; font-size: 1.2rem; font-weight: 750; }
+.form-fields .clock-fields input { min-height: 49px; text-align: center; font-size: 1.28rem; color: var(--pine-dark); font-weight: 760; font-variant-numeric: tabular-nums; }
+.clock-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.clock-presets button { min-height: 38px; padding: 3px; background: #fff; border-color: #cedbd0; font-size: .84rem; font-variant-numeric: tabular-nums; }
+.clock-note { margin-top: 6px; color: var(--rust); font-size: .84rem; }
+.clock-footer { margin-top: 8px; justify-content: space-between; }
 .place-field { min-width: 0; margin: 0; padding: 9px; border: 1px solid #c7d7c8; border-radius: 8px; background: #f2f6ef; }
 .place-field legend { font-size: .88rem; font-weight: 760; color: var(--pine); }
 .place-field small { display: block; color: var(--muted); margin-top: 5px; }

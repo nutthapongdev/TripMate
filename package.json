@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --env-file-if-exists=.env.local dev.mjs",
-    "build": "node --check public/app.js && node --check public/model.js && node --check public/maps.js && node --check api/tripmate.js",
+    "build": "node --check public/app.js && node --check public/model.js && node --check public/maps.js && node --check public/pickers.js && node --check api/tripmate.js",
     "test": "node --test"
   },
   "engines": { "node": "22.x" }

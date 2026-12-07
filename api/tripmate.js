@@ -1,3 +1,5 @@
+import { linkCoordinates, shortMapsLink } from '../public/maps.js';
+
 const accessCookie = 'tripmate_access';
 const refreshCookie = 'tripmate_refresh';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -85,6 +87,30 @@ async function supabase(path, { method = 'GET', body, token, returning } = {}) {
   if (response.status === 429) throw new ApiError(429, 'rate_limited');
   if (response.status >= 500 || !payload) throw new ApiError(502, 'connection_failed');
   throw new ApiError(response.status, code || 'request_failed');
+}
+
+async function readMapCoordinates(value) {
+  if (typeof value !== 'string' || value.length > 1000) throw new ApiError(400, 'invalid_input');
+  const position = linkCoordinates(value);
+  if (position) return position;
+  const short = shortMapsLink(value);
+  if (!short) return null;
+
+  let location = short;
+  const signal = AbortSignal.timeout(4000);
+  for (let hop = 0; hop < 2; hop += 1) {
+    // Only the known Google Maps short-link hosts are contacted.
+    const response = await fetch(location, { redirect: 'manual', signal });
+    const next = response.headers.get('location');
+    await response.body?.cancel();
+    if (response.status < 300 || response.status >= 400 || !next) return null;
+    const redirected = new URL(next, location).href;
+    const expandedPosition = linkCoordinates(redirected);
+    if (expandedPosition) return expandedPosition;
+    location = shortMapsLink(redirected);
+    if (!location) return null;
+  }
+  return null;
 }
 
 async function accessToken(req, headers) {
@@ -194,12 +220,16 @@ export async function handler(req) {
   const action = url.searchParams.get('action') || 'session';
   try {
     if (!['GET', 'POST'].includes(req.method)) throw new ApiError(405, 'method_not_allowed');
+    if (req.method === 'POST' && !sameOrigin(req)) throw new ApiError(403, 'invalid_origin');
+    if (req.method === 'POST' && action === 'mapLocation') {
+      const { link } = await requestBody(req);
+      return json(headers, 200, { position: await readMapCoordinates(link) });
+    }
     const configured = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY);
     if (!configured && action === 'session' && req.method === 'GET') {
       return json(headers, 200, { configured: false, email: null });
     }
     if (!configured) throw new ApiError(503, 'not_configured');
-    if (req.method === 'POST' && !sameOrigin(req)) throw new ApiError(403, 'invalid_origin');
 
     if (req.method === 'POST' && ['login', 'register', 'verify', 'resend'].includes(action)) {
       return json(headers, 200, await authenticate(action, await requestBody(req), headers));

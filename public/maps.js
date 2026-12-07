@@ -12,25 +12,41 @@ export function coordinates(value) {
   return { latitude, longitude };
 }
 
+export function shortMapsLink(value) {
+  const safe = safeLink(value);
+  if (!safe) return '';
+  const url = new URL(safe);
+  if (url.port) return '';
+  const isShort = (url.hostname === 'maps.app.goo.gl' && /^\/[A-Za-z0-9]+\/?$/.test(url.pathname)) ||
+    (url.hostname === 'goo.gl' && /^\/maps\/[A-Za-z0-9]+\/?$/.test(url.pathname));
+  if (!isShort) return '';
+  url.protocol = 'https:';
+  url.hash = '';
+  return url.href;
+}
+
 export function isMapsLink(value) {
+  if (shortMapsLink(value)) return true;
   const safe = safeLink(value);
   if (!safe) return false;
   const link = new URL(safe);
-  return link.hostname === 'maps.app.goo.gl' ||
-    (link.hostname === 'goo.gl' && link.pathname.startsWith('/maps/')) ||
-    (googleMapsHosts.has(link.hostname) &&
-      (link.hostname.startsWith('maps.') || /^\/maps(?:\/|$)/.test(link.pathname)));
+  return !link.port && googleMapsHosts.has(link.hostname) &&
+    (link.hostname.startsWith('maps.') || /^\/maps(?:\/|$)/.test(link.pathname));
 }
 
-function linkCoordinates(value) {
-  if (!isMapsLink(value)) return null;
+export function linkCoordinates(value) {
+  if (!isMapsLink(value) || shortMapsLink(value)) return null;
   const link = new URL(value);
-  for (const key of ['query', 'q']) {
+  for (const key of ['query', 'q', 'destination', 'daddr']) {
     const pair = coordinates(link.searchParams.get(key));
     if (pair) return pair;
   }
-  const match = link.pathname.match(/!3d([+-]?[\d.]+)!4d([+-]?[\d.]+)/);
-  return match ? coordinates(match[1] + ',' + match[2]) : null;
+  let path;
+  try { path = decodeURIComponent(link.pathname); }
+  catch { return null; }
+  const match = path.match(/!3d([+-]?[\d.]+)!4d([+-]?[\d.]+)/);
+  if (match) return coordinates(match[1] + ',' + match[2]);
+  return coordinates(path.match(/\/maps\/(?:place|search)\/([^/]+)/)?.[1]);
 }
 
 export function itemCoordinates(item) {

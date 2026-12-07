@@ -2,7 +2,8 @@ import {
   kinds, currencies, today, dateRange, dateLabel, dayLabel, tripDates,
   amountInCents, safeLink, sumExpenses, money, sample,
 } from './model.js';
-import { coordinates, dayRoutes, isMapsLink, itemCoordinates, mountDayMap, numberedPoints, placeMapLink, searchPlaces } from './maps.js';
+import { coordinates, dayRoutes, isMapsLink, itemCoordinates, linkCoordinates, mountDayMap, numberedPoints, placeMapLink, searchPlaces, shortMapsLink } from './maps.js';
+import { attachPickers, pickerField, setDateMinimum } from './pickers.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -19,6 +20,8 @@ let toastTimer;
 let modal;
 let detailRequest = 0;
 let activeMap;
+let loadingDayLinks = false;
+const dayLinkPositions = new Map();
 const esc = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const activeTrip = () => state.trips.find((trip) => trip.id === state.tripId);
@@ -209,8 +212,10 @@ function sections() {
 function visibleItems() {
   const filtered = state.items.filter((item) => item.kind === state.view &&
     (state.view !== 'plan' || item.day === state.day));
-  if (state.view === 'plan') return filtered.sort((left, right) =>
-    (left.time || '99:99').localeCompare(right.time || '99:99'));
+  if (state.view === 'plan') return filtered.map((item) => {
+    const position = dayLinkPositions.get(shortMapsLink(item.link));
+    return position && !itemCoordinates(item) ? { ...item, ...position } : item;
+  }).sort((left, right) => (left.time || '99:99').localeCompare(right.time || '99:99'));
   if (state.view === 'expense') return filtered.sort((left, right) => right.day.localeCompare(left.day));
   return filtered;
 }
@@ -254,7 +259,7 @@ function dayMap(items, trip) {
     (points.length > 1 ? ' · เส้นประแสดงลำดับแวะ' : '') + '</p></div><div class="map-routes">' +
     routesHtml + '</div></div>' +
     (points.length ? '<div id="day-map" class="day-map" role="region" aria-label="แผนที่กิจกรรมของวันนี้"></div>'
-      : '<p class="map-empty">เปิดแก้ไขกิจกรรมและเลือกพิกัดเพื่อเพิ่มหมุดบนแผนที่</p>') +
+      : '<p class="map-empty">ใส่ลิงก์ Google Maps หรือเลือกพิกัดในกิจกรรมเพื่อเพิ่มหมุด</p>') +
     '</section>';
 }
 
@@ -316,6 +321,7 @@ function render() {
   if (position != null && tabs) tabs.scrollLeft = position;
   const map = app.querySelector('#day-map');
   if (map) activeMap = mountDayMap(map, numberedPoints(visibleItems()), activeTrip().destination);
+  void resolveDayLinks();
 }
 
 function field(label, name, value = '', attributes = '') {
@@ -331,6 +337,7 @@ function showModal(title, content, context) {
   modal = context;
   dialog.innerHTML = '<div class="modal-head"><h2 id="dialog-title">' + title +
     '</h2>' + button('×', 'close-dialog', 'icon-button', 'aria-label="ปิด"') + '</div>' + content;
+  attachPickers(dialog.querySelector('form'));
   if (!dialog.open) dialog.showModal();
   dialog.querySelector('input, select, form button')?.focus();
 }
@@ -364,8 +371,8 @@ function tripModal(trip) {
   showModal(trip ? 'แก้ไขทริป' : 'สร้างทริปใหม่', form(
     field('ชื่อทริป', 'title', trip?.title, 'required maxlength="100" placeholder="เช่น ญี่ปุ่นกับเพื่อน"') +
     field('ปลายทาง', 'destination', trip?.destination, 'maxlength="120" placeholder="เช่น ฟูจิ · โตเกียว"') +
-    '<div class="form-grid">' + field('วันเริ่มเดินทาง', 'start_date', start, 'type="date" required') +
-    field('วันสิ้นสุด', 'end_date', trip?.end_date || start, 'type="date" min="' + start + '" required') + '</div>' +
+    '<div class="form-grid">' + pickerField('วันเริ่มเดินทาง', 'start_date', 'date', start) +
+    pickerField('วันสิ้นสุด', 'end_date', 'date', trip?.end_date || start, { min: start }) + '</div>' +
     currencyPicker(trip?.currency || 'THB'), trip ? 'บันทึกทริป' : 'สร้างทริป',
     trip ? button('ลบทริป', 'confirm-delete-trip', 'button destructive') : ''), { type: 'trip', trip });
 }
@@ -418,6 +425,61 @@ async function findPlaces(element) {
   }
 }
 
+async function positionFromGoogleLink(link) {
+  const direct = linkCoordinates(link);
+  const short = shortMapsLink(link);
+  if (direct || !short) return direct;
+  const cached = dayLinkPositions.get(short);
+  if (cached) return cached;
+  try {
+    const { position } = await api('mapLocation', { link: short });
+    return position;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveDayLinks() {
+  if (loadingDayLinks || !activeTrip() || state.loading || state.error || state.view !== 'plan') return;
+  const { tripId, day } = state;
+  const links = [...new Set(visibleItems().filter((item) => !itemCoordinates(item))
+    .map((item) => shortMapsLink(item.link)).filter((link) => link && !dayLinkPositions.has(link)))].slice(0, 3);
+  if (!links.length) return;
+  loadingDayLinks = true;
+  const results = await Promise.all(links.map(async (link) => {
+    const position = await positionFromGoogleLink(link);
+    dayLinkPositions.set(link, position);
+    return position;
+  }));
+  loadingDayLinks = false;
+  if (results.some(Boolean) && state.tripId === tripId && state.day === day && state.view === 'plan') render();
+  else void resolveDayLinks();
+}
+
+async function useGoogleMapLink(element) {
+  const itemForm = element.closest('form');
+  const link = itemForm.elements.link.value.trim();
+  const status = itemForm.querySelector('.map-search-status');
+  if (!isMapsLink(link)) {
+    status.textContent = 'วางลิงก์ Google Maps ก่อนดึงพิกัด';
+    return;
+  }
+  element.disabled = true;
+  status.textContent = 'กำลังอ่านพิกัดจากลิงก์…';
+  try {
+    const location = await positionFromGoogleLink(link);
+    if (!itemForm.isConnected || !dialog.open || itemForm.elements.link.value.trim() !== link) return;
+    if (location) {
+      itemForm.elements.coordinates.value = [location.latitude, location.longitude].join(', ');
+      status.textContent = 'ดึงพิกัดแล้ว กดบันทึกเพื่อเพิ่มหมุด';
+    } else {
+      status.textContent = 'ลิงก์นี้ยังดึงพิกัดไม่ได้ ลองค้นหาชื่อสถานที่';
+    }
+  } finally {
+    element.disabled = false;
+  }
+}
+
 function itemModal(item, move = false) {
   const trip = activeTrip();
   if (!trip) return;
@@ -426,8 +488,8 @@ function itemModal(item, move = false) {
   const plan = kind === 'plan';
   const date = item?.day || state.day || trip.start_date;
   const dayFields = plan || expense ? '<div class="form-grid">' +
-    field('วันที่', 'day', date, 'type="date" min="' + trip.start_date + '" max="' + trip.end_date + '" required') +
-    (plan ? field('เวลา', 'time', item?.time?.slice(0, 5), 'type="time"') : currencyPicker(item?.currency || trip.currency)) +
+    pickerField('วันที่', 'day', 'date', date, { min: trip.start_date, max: trip.end_date }) +
+    (plan ? pickerField('เวลา', 'time', 'time', item?.time) : currencyPicker(item?.currency || trip.currency)) +
     '</div>' : '';
   const amountFields = expense ? '<div class="form-grid">' +
     field('จำนวนเงิน', 'amount', item ? String(item.amount_cents / 100) : '', 'inputmode="decimal" maxlength="12" required') +
@@ -435,8 +497,9 @@ function itemModal(item, move = false) {
   const label = (move ? 'ใส่ในแผน' : item ? 'แก้ไข' : 'เพิ่ม') + (move ? '' : kinds[kind].singular);
   showModal(label, form(
     field('ชื่อ' + kinds[kind].singular, 'title', item?.title, 'maxlength="160" required') + dayFields + amountFields +
-    (expense ? '' : placeFields(item) +
-      field('ลิงก์ Google Maps หรือเว็บไซต์', 'link', item?.link, 'type="url" maxlength="1000" placeholder="https://"')) +
+    (expense ? '' : '<div class="place-search">' +
+      field('ลิงก์ Google Maps หรือเว็บไซต์', 'link', item?.link, 'type="url" maxlength="1000" placeholder="https://"') +
+      button('ดึงพิกัด', 'map-link', 'button secondary') + '</div>' + placeFields(item)) +
     '<label>หมายเหตุ<textarea name="note" rows="3" maxlength="2000">' + esc(item?.note) + '</textarea></label>',
     move ? 'ย้ายเข้าแผน' : 'บันทึก', item && !move ? button('ลบรายการ', 'confirm-delete-item', 'button destructive') : ''),
     { type: 'item', trip, item, kind, move });
@@ -492,8 +555,9 @@ async function saveItem(context, values) {
   if (expense && (!cents || !values.paid_by.trim())) throw issue('ใส่ยอดเงินมากกว่า 0 และระบุคนจ่าย');
   if (!values.title.trim()) throw issue('กรุณาใส่ชื่อรายการ');
   const coordinateInput = values.coordinates?.trim();
-  const location = coordinates(coordinateInput);
-  if (coordinateInput && !location) throw issue('กรอกพิกัดเป็นละติจูด, ลองจิจูด เช่น 35.772, 140.393');
+  const enteredLocation = coordinates(coordinateInput);
+  if (coordinateInput && !enteredLocation) throw issue('กรอกพิกัดเป็นละติจูด, ลองจิจูด เช่น 35.772, 140.393');
+  const location = expense ? null : enteredLocation || await positionFromGoogleLink(link);
   context.requestId ??= crypto.randomUUID();
   const record = {
     id: item?.id ?? context.requestId, trip_id: trip.id, kind, title: values.title.trim(),
@@ -515,7 +579,8 @@ async function saveItem(context, values) {
   }
   dialog.close();
   render();
-  notify(move ? 'ย้ายรายการเข้าแผนแล้ว' : 'บันทึกรายการแล้ว');
+  if (move) notify('ย้ายรายการเข้าแผนแล้ว');
+  else notify(isMapsLink(link) && !location ? 'บันทึกแล้ว · ยังดึงพิกัดจากลิงก์ไม่ได้' : 'บันทึกรายการแล้ว');
 }
 
 async function remove(context) {
@@ -537,9 +602,7 @@ async function remove(context) {
 
 dialog.addEventListener('input', (event) => {
   if (event.target.name !== 'start_date') return;
-  const end = event.target.form.elements.end_date;
-  end.min = event.target.value;
-  if (end.value < end.min) end.value = end.min;
+  setDateMinimum(event.target.form.elements.end_date, event.target.value);
 });
 
 dialog.addEventListener('cancel', (event) => {
@@ -647,6 +710,9 @@ async function handleAction(action, id, element) {
       state.view = id;
       render();
       app.querySelector('.section.selected')?.focus({ preventScroll: true });
+      break;
+    case 'map-link':
+      await useGoogleMapLink(element);
       break;
     case 'search-place':
       await findPlaces(element);
