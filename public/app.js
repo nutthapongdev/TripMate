@@ -225,6 +225,42 @@ function externalLink(url, label, className = '') {
     esc(label) + '</a>';
 }
 
+function openTikTokSearch(event, link) {
+  const { userAgent, platform, maxTouchPoints } = navigator;
+  const android = /Android/i.test(userAgent);
+  const ios = /iPhone|iPad|iPod/i.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1);
+  if ((!android && !ios) || event.defaultPrevented || event.button !== 0 ||
+      event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+  const webUrl = new URL(link.href);
+  const keyword = webUrl.searchParams.get('q');
+  if (!keyword) return;
+  event.preventDefault();
+
+  const searchPath = 'search/tabs?keyword=' + encodeURIComponent(keyword);
+  if (android && /Chrome\//.test(userAgent)) {
+    location.assign('intent://' + searchPath + '#Intent;scheme=snssdk1233;S.browser_fallback_url=' +
+      encodeURIComponent(webUrl.href) + ';end');
+    return;
+  }
+
+  const stopFallback = () => {
+    clearTimeout(fallback);
+    document.removeEventListener('visibilitychange', cancelWhenHidden);
+    window.removeEventListener('pagehide', stopFallback);
+  };
+  const cancelWhenHidden = () => {
+    if (document.visibilityState === 'hidden') stopFallback();
+  };
+  const fallback = setTimeout(() => {
+    stopFallback();
+    if (document.visibilityState === 'visible') location.assign(webUrl.href);
+  }, 1800);
+  document.addEventListener('visibilitychange', cancelWhenHidden);
+  window.addEventListener('pagehide', stopFallback);
+  location.assign('snssdk1233://' + searchPath);
+}
+
 function itemCards(items, trip) {
   return '<div class="item-list">' + items.map((item, index) => {
     const link = safeLink(item.link);
@@ -238,7 +274,7 @@ function itemCards(items, trip) {
       '<div class="item-links">' +
       (!expense ? externalLink(placeMapLink(item, trip.destination), 'Google Maps', 'map-text-link') +
         externalLink('https://www.tiktok.com/search?' + new URLSearchParams({ q: item.title }),
-          'ค้นหาใน TikTok', 'map-text-link') : '') +
+          'ค้นหาใน TikTok', 'map-text-link tiktok-search-link') : '') +
       (link && !isMapsLink(link) ? externalLink(link, 'เปิดลิงก์') : '') +
       '</div></div><div class="item-actions">' +
       (expense ? '<strong class="item-amount">' + money(item.amount_cents, item.currency) + '</strong>' : '') +
@@ -738,6 +774,11 @@ async function handleAction(action, id, element) {
 }
 
 document.addEventListener('click', (event) => {
+  const tiktok = event.target.closest('a.tiktok-search-link');
+  if (tiktok) {
+    openTikTokSearch(event, tiktok);
+    return;
+  }
   const element = event.target.closest('[data-action]');
   if (!element) return;
   handleAction(element.dataset.action, element.dataset.id, element).catch((error) => {
