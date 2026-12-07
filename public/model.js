@@ -73,8 +73,8 @@ export const sample = {
     destination: 'ฟูจิ · โตเกียว', start_date: '2026-12-10', end_date: '2026-12-14', currency: 'JPY',
   }],
   items: [
-    { kind: 'plan', title: 'เดินเล่นริมทะเลสาบคาวากุจิโกะ', day: '2026-12-10', time: '09:30', note: 'ถ้าฟ้าเปิด แวะถ่ายรูปฟูจิริมทะเลสาบ', link: 'https://www.google.com/maps/search/?api=1&query=Lake+Kawaguchi' },
-    { kind: 'plan', title: 'แวะคาเฟ่ก่อนเข้าโตเกียว', day: '2026-12-10', time: '13:00' },
+    { kind: 'plan', title: 'เดินเล่นริมทะเลสาบคาวากุจิโกะ', day: '2026-12-10', time: '09:30', latitude: 35.5187, longitude: 138.7584, note: 'ถ้าฟ้าเปิด แวะถ่ายรูปฟูจิริมทะเลสาบ', link: 'https://www.google.com/maps/search/?api=1&query=Lake+Kawaguchi' },
+    { kind: 'plan', title: 'Gotemba Premium Outlets', day: '2026-12-10', time: '13:00', latitude: 35.3073, longitude: 138.9637 },
     { kind: 'plan', title: 'เดินเล่นอาซากุสะ', day: '2026-12-11', time: '10:00' },
     { kind: 'wish', title: 'สวนโออิชิ', note: 'จุดชมวิวฟูจิ', link: 'https://www.google.com/maps/search/?api=1&query=Oishi+Park' },
     { kind: 'food', title: 'โฮโตะ ฟูโดะ', note: 'ลองเส้นโฮโตะร้อน ๆ', link: 'https://www.google.com/maps/search/?api=1&query=Hoto+Fudo' },

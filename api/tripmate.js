@@ -2,7 +2,7 @@ const accessCookie = 'tripmate_access';
 const refreshCookie = 'tripmate_refresh';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const tripFields = ['title', 'destination', 'start_date', 'end_date', 'currency'];
-const itemFields = ['kind', 'title', 'day', 'time', 'note', 'link', 'amount_cents', 'currency', 'paid_by'];
+const itemFields = ['kind', 'title', 'day', 'time', 'note', 'link', 'amount_cents', 'currency', 'paid_by', 'latitude', 'longitude'];
 
 class ApiError extends Error {
   constructor(status, code, message) {

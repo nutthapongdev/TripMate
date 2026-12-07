@@ -39,3 +39,17 @@ API ใช้คุกกี้ HttpOnly และส่ง access token ขอ�
 ## เครดิตภาพ
 
 Mount Fuji view from Lake Kawaguchi 2024-12-01 โดย [LMP 2001](https://commons.wikimedia.org/wiki/File:Mount_Fuji_view_from_Lake_Kawaguchi_2024-12-01.jpg) ใช้ภายใต้ [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+
+## แผนที่รายวัน
+
+เลือกพิกัดในฟอร์มกิจกรรมด้วยการค้นหาจาก Photon หรือกรอกละติจูดและลองจิจูดเอง แผนที่ใช้ Leaflet และแผ่นแผนที่ OpenStreetMap หมุดแสดงตามลำดับกิจกรรมของวันที่เลือก เส้นประเชื่อมกิจกรรมที่มีพิกัดติดกัน
+
+Google Maps เปิดด้วยลิงก์มาตรฐานและแบ่งเส้นทางตามจำนวนจุดแวะที่รองรับบนมือถือ ระบบใช้บริการสาธารณะที่ไม่ต้องตั้งค่า API key แบบเสียเงิน
+
+ฐานข้อมูลเดิมให้รัน `supabase/migrations/20261207000100_trip_item_coordinates.sql` ก่อนเผยแพร่โค้ดรุ่นนี้ ฐานข้อมูลใหม่ให้รัน migration ตามลำดับชื่อไฟล์
+
+## รัน migration อัตโนมัติ
+
+เพิ่ม GitHub Actions secret ชื่อ `SUPABASE_DB_URL` ด้วย Connection string แบบ **Session pooler** ของโปรเจกต์ TripMate หากรหัสผ่านมีอักขระพิเศษให้เข้ารหัสส่วนรหัสผ่านของ URL ก่อนบันทึก
+
+สำหรับฐานข้อมูล TripMate ที่รันสอง migration แรกผ่าน SQL Editor แล้ว ให้รัน workflow **Supabase migrations** จาก `main` ครั้งแรกโดยเลือก **Mark the two migrations already applied to TripMate as applied** เพื่อบันทึกประวัติเดิม จากนั้นทุก push เข้า `main` ที่แก้ไฟล์ใน `supabase/migrations/` จะรัน migration ที่ยังไม่เคยใช้ตามลำดับ

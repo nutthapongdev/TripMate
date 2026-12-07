@@ -1,0 +1,59 @@
+name: Supabase migrations
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/**'
+  workflow_dispatch:
+    inputs:
+      register_existing:
+        description: Mark the two migrations already applied to TripMate as applied
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tripmate-production-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the committed source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIPMATE_REPOSITORY: ${{ github.repository }}
+          TRIPMATE_COMMIT: ${{ github.sha }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/tripmate"
+          gh api "repos/${TRIPMATE_REPOSITORY}/tarball/${TRIPMATE_COMMIT}" > "${RUNNER_TEMP}/tripmate.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/tripmate.tar.gz" --strip-components=1 -C "${RUNNER_TEMP}/tripmate"
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          version: '^2'
+
+      - name: Apply database migrations
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          REGISTER_EXISTING: ${{ github.event_name == 'workflow_dispatch' && inputs.register_existing }}
+        run: |
+          if [ -z "${SUPABASE_DB_URL}" ]; then
+            echo "::error::Configure the SUPABASE_DB_URL GitHub Actions secret for TripMate."
+            exit 1
+          fi
+          cd "${RUNNER_TEMP}/tripmate"
+          if [ ! -f supabase/config.toml ]; then
+            supabase init
+          fi
+          if [ "${REGISTER_EXISTING}" = true ]; then
+            supabase migration repair --db-url "${SUPABASE_DB_URL}" --status applied 20261207000000 20261207000100
+          fi
+          supabase db push --db-url "${SUPABASE_DB_URL}" --yes
