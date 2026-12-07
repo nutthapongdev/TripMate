@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { dateRange, amountInCents, safeLink, sumExpenses } from '../public/model.js';
+import { handler } from '../api/tripmate.js';
+
+test('creates inclusive day tabs across a leap day and rejects invalid ranges', () => {
+  assert.deepEqual(dateRange('2028-02-28', '2028-03-01'), ['2028-02-28', '2028-02-29', '2028-03-01']);
+  assert.deepEqual(dateRange('2028-02-28', '2028-02-28'), ['2028-02-28']);
+  assert.deepEqual(dateRange('2028-02-28', '2028-02-27'), []);
+  assert.deepEqual(dateRange('2028-01-01', '2029-01-01'), []);
+});
+
+test('sums expenses per currency and accepts safe external URLs', () => {
+  assert.equal(amountInCents('12.01'), 1201);
+  assert.equal(amountInCents('12.10'), 1210);
+  assert.equal(amountInCents('12.101'), null);
+  assert.equal(amountInCents('1e6'), null);
+  assert.deepEqual([...sumExpenses([
+    { kind: 'expense', amount_cents: 3000, currency: 'THB' },
+    { kind: 'expense', amount_cents: 70000, currency: 'JPY' },
+    { kind: 'expense', amount_cents: 3400, currency: 'THB' },
+  ])], [['THB', 6400], ['JPY', 70000]]);
+  assert.equal(safeLink('javascript:alert(1)'), '');
+  assert.equal(safeLink('https://example.com/maps'), 'https://example.com/maps');
+});
+
+async function request(action, { method = 'GET', body, cookie, origin = 'https://tripmate.example' } = {}) {
+  const target = new URL('/api/tripmate?action=' + action, 'https://tripmate.example');
+  const response = await handler(new Request(target, {
+    method,
+    headers: { origin, ...(cookie && { cookie }), 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }));
+  return { status: response.status, headers: response.headers, result: await response.json() };
+}
+
+test('requires account credentials and same-origin writes, keeping tokens off the response body', async (t) => {
+  const previous = process.env.SUPABASE_URL;
+  const previousKey = process.env.SUPABASE_PUBLISHABLE_KEY;
+  process.env.SUPABASE_URL = 'https://test.supabase.co';
+  process.env.SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_example';
+  t.after(() => {
+    if (previous === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = previous;
+    if (previousKey === undefined) delete process.env.SUPABASE_PUBLISHABLE_KEY;
+    else process.env.SUPABASE_PUBLISHABLE_KEY = previousKey;
+  });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('grant_type=password')) {
+      assert.equal(JSON.parse(options.body).email, 'demo@example.com');
+      return Response.json({ access_token: 'access', refresh_token: 'refresh', user: { email: 'demo@example.com' } });
+    }
+    assert.equal(options.headers.Authorization, 'Bearer access');
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.owner_id, undefined);
+    assert.equal(payload.title, 'Japan');
+    return Response.json([{ id: payload.id, title: payload.title }]);
+  });
+  assert.equal((await request('trips')).status, 401);
+  assert.equal((await request('login', { method: 'POST', origin: 'https://other.example', body: {} })).status, 403);
+  const login = await request('login', { method: 'POST', body: { email: 'demo@example.com', password: 'example123' } });
+  assert.deepEqual(login.result, { email: 'demo@example.com' });
+  assert.ok(login.headers.getSetCookie().every((entry) => entry.includes('HttpOnly') && entry.includes('SameSite=Lax')));
+  assert.match(login.headers.get('Cache-Control'), /no-store/);
+  const trip = await request('createTrip', {
+    method: 'POST', cookie: 'tripmate_access=access',
+    body: { id: 'a1000000-0000-4000-8000-000000000001', owner_id: 'spoofed', title: 'Japan' },
+  });
+  assert.equal(trip.result.title, 'Japan');
+});

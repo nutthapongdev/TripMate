@@ -1,0 +1,614 @@
+import {
+  kinds, currencies, today, dateRange, dateLabel, dayLabel, tripDates,
+  amountInCents, safeLink, sumExpenses, money, sample,
+} from './model.js';
+
+const app = document.querySelector('#app');
+const dialog = document.querySelector('#dialog');
+const toast = document.querySelector('#toast');
+const demoKey = 'tripmate-demo-v1';
+const initial = new URL(location.href).searchParams;
+const state = {
+  email: null, configured: null, demo: initial.get('demo') === '1',
+  trips: [], items: [], tripId: initial.get('trip'), day: initial.get('day'),
+  view: 'plan', loading: true, error: '',
+};
+let demoData;
+let toastTimer;
+let modal;
+let detailRequest = 0;
+const esc = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const activeTrip = () => state.trips.find((trip) => trip.id === state.tripId);
+const currentItem = (id) => state.items.find((item) => item.id === id);
+
+const errors = {
+  invalid_credentials: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
+  email_not_confirmed: 'ยืนยันอีเมลก่อนเข้าสู่ระบบ',
+  over_email_send_rate_limit: 'กรุณารอสักครู่ก่อนขอรหัสอีกครั้ง',
+  email_address_not_authorized: 'ระบบยังส่งอีเมลยืนยันไปที่อีเมลนี้ไม่ได้',
+  email_exists: 'อีเมลนี้มีบัญชีอยู่แล้ว ลองเข้าสู่ระบบ',
+  weak_password: 'รหัสผ่านยังไม่ผ่านเงื่อนไขความปลอดภัย',
+  invalid_password: 'ใช้รหัสผ่านอย่างน้อย 8 ตัวอักษร และไม่เกิน 72 ไบต์',
+  otp_expired: 'รหัสยืนยันไม่ถูกต้องหรือหมดอายุ',
+  rate_limited: 'ส่งคำขอบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่',
+  session_required: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง',
+  not_configured: 'ระบบบัญชียังรอเชื่อมต่อ Supabase ลองใช้โหมดตัวอย่างได้เลย',
+  not_found: 'ไม่พบรายการนี้หรือรายการถูกลบแล้ว',
+  invalid_input: 'ตรวจสอบข้อมูลที่กรอกแล้วลองอีกครั้ง',
+  connection_failed: 'เชื่อมต่อระบบไม่ได้ กรุณาลองใหม่',
+  item_outside_trip_dates: 'วันที่ของรายการต้องอยู่ในช่วงวันเดินทาง',
+  trip_dates_exclude_items: 'ย้ายกิจกรรมหรือรายจ่ายที่อยู่นอกช่วงวันใหม่ก่อนเปลี่ยนวันที่ทริป',
+};
+
+function issue(message) { return new Error(message); }
+function notify(message) {
+  clearTimeout(toastTimer);
+  toast.textContent = message;
+  toast.classList.add('visible');
+  toastTimer = setTimeout(() => toast.classList.remove('visible'), 3500);
+}
+
+async function api(action, data, tripId) {
+  const url = new URL('/api/tripmate', location.origin);
+  url.searchParams.set('action', action);
+  if (tripId) url.searchParams.set('trip', tripId);
+  let response;
+  try {
+    response = await fetch(url, data === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+  } catch {
+    throw issue(errors.connection_failed);
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401 && state.email) {
+      state.email = null;
+      state.trips = [];
+      state.items = [];
+      dialog.close();
+      render();
+    }
+    throw issue(errors[result.code] || 'ทำรายการไม่สำเร็จ กรุณาตรวจสอบข้อมูลแล้วลองใหม่');
+  }
+  return result;
+}
+
+function loadDemo() {
+  try {
+    const data = JSON.parse(localStorage.getItem(demoKey));
+    if (Array.isArray(data?.trips) && Array.isArray(data?.items)) return data;
+  } catch {}
+  return structuredClone(sample);
+}
+
+function storeDemo(next) {
+  try { localStorage.setItem(demoKey, JSON.stringify(next)); }
+  catch { throw issue('เบราว์เซอร์ไม่อนุญาตให้บันทึกทริปตัวอย่าง'); }
+  demoData = next;
+  state.trips = next.trips;
+  state.items = next.items.filter((item) => item.trip_id === state.tripId);
+}
+
+function syncUrl() {
+  const query = new URLSearchParams();
+  if (state.demo) query.set('demo', '1');
+  if (state.tripId) query.set('trip', state.tripId);
+  if (state.day) query.set('day', state.day);
+  history.replaceState({}, '', '/' + (query.size ? '?' + query : ''));
+}
+
+async function openTrip(id, preferredDay) {
+  const trip = state.trips.find((entry) => entry.id === id);
+  if (!trip) return;
+  const request = ++detailRequest;
+  state.tripId = id;
+  const days = dateRange(trip.start_date, trip.end_date);
+  state.day = days.includes(preferredDay) ? preferredDay : days[0];
+  state.view = 'plan';
+  state.items = [];
+  state.error = '';
+  state.loading = !state.demo;
+  syncUrl();
+  render();
+  try {
+    const items = state.demo ? demoData.items.filter((item) => item.trip_id === id) : await api('items', undefined, id);
+    if (request === detailRequest) state.items = items;
+  } catch (error) {
+    if (request === detailRequest) state.error = error.message;
+  } finally {
+    if (request === detailRequest) {
+      state.loading = false;
+      render();
+    }
+  }
+}
+
+async function loadTrips() {
+  state.loading = true;
+  state.error = '';
+  render();
+  try {
+    const preferred = state.tripId;
+    const preferredDay = state.day;
+    if (state.demo) demoData = loadDemo();
+    state.trips = state.demo ? demoData.trips : await api('trips');
+    const first = state.trips.find((trip) => trip.id === preferred) ?? state.trips[0];
+    if (first) return await openTrip(first.id, first.id === preferred ? preferredDay : null);
+    state.tripId = null;
+    state.day = null;
+    syncUrl();
+  } catch (error) {
+    state.error = error.message;
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
+function button(label, action, className = 'button', data = '') {
+  return '<button type="button" class="' + className + '" data-action="' + action + '" ' + data + '>' + label + '</button>';
+}
+const newTrip = (className = 'button primary') => button('<span aria-hidden="true">＋</span> สร้างทริป', 'new-trip', className);
+const photoUrl = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e9/Mount_Fuji_view_from_Lake_Kawaguchi_2024-12-01.jpg/960px-Mount_Fuji_view_from_Lake_Kawaguchi_2024-12-01.jpg';
+const photoCredit = '<a href="https://commons.wikimedia.org/wiki/File:Mount_Fuji_view_from_Lake_Kawaguchi_2024-12-01.jpg" target="_blank" rel="noopener noreferrer">ภาพโดย LMP 2001</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>';
+
+function header() {
+  return '<header class="top"><div class="wrap top-row">' +
+    '<a href="/" class="brand" aria-label="TripMate"><span class="brand-icon" aria-hidden="true">✧</span>TripMate</a>' +
+    '<div class="top-actions">' + (state.demo
+      ? '<span class="demo-label">โหมดตัวอย่าง</span>' + button('ออกจากตัวอย่าง', 'exit-demo', 'button quiet')
+      : state.email
+        ? '<span class="account" title="' + esc(state.email) + '">' + esc(state.email) + '</span>' +
+          button('ออกจากระบบ', 'logout', 'button quiet')
+        : button('เข้าสู่ระบบ', 'login', 'button quiet') + button('สมัครสมาชิก', 'register', 'button primary')) +
+    '</div></div></header>';
+}
+
+function landing() {
+  return `<main id="main" class="wrap landing">
+    <section class="landing-hero">
+      <div class="landing-copy">
+        <span class="eyebrow"><span aria-hidden="true">✧</span> สมุดแผนเที่ยวของคุณ</span>
+        <h1>ทริปหน้า<br><em>ไปไหนดี?</em></h1>
+        <p>จัดแผนตามวัน เซฟที่อยากไป และจดรายจ่าย ทุกอย่างอยู่ในทริปเดียว</p>
+        <div class="landing-actions">
+          ${button('เริ่มวางแผน <span aria-hidden="true">↗</span>', 'register', 'button primary')}
+          ${button('ลองทริปตัวอย่าง', 'demo', 'button secondary')}
+        </div>
+      </div>
+      <figure class="hero-photo">
+        <img src="${photoUrl}" alt="ภูเขาไฟฟูจิเหนือทะเลสาบคาวากุจิโกะ" width="960" height="720">
+        <figcaption><span>ทะเลสาบคาวากุจิโกะ · ญี่ปุ่น</span><small>${photoCredit}</small></figcaption>
+      </figure>
+    </section>
+    <section class="feature-row" aria-label="สิ่งที่ทำได้ใน TripMate">
+      <article><span class="feature-icon love" aria-hidden="true">♡</span><div><h2>อยากไป</h2><p>เซฟสถานที่ไว้ก่อน แล้วค่อยเลือกวัน</p></div></article>
+      <article><span class="feature-icon food" aria-hidden="true">🍽</span><div><h2>ร้านอาหาร</h2><p>จดร้านที่เล็งไว้พร้อมลิงก์แผนที่</p></div></article>
+      <article><span class="feature-icon spend" aria-hidden="true">฿</span><div><h2>รายจ่ายทริป</h2><p>จดว่าใครจ่าย และดูยอดแยกตามสกุลเงิน</p></div></article>
+    </section>
+  </main>`;
+}
+
+function dateTabs(trip) {
+  const days = dateRange(trip.start_date, trip.end_date);
+  return '<nav class="day-tabs" aria-label="เลือกวันเดินทาง">' + days.map((date, index) =>
+    button('<small>วันที่ ' + (index + 1) + ' · ' + dayLabel(date) + '</small><strong>' + dateLabel(date) + '</strong>',
+      'choose-day', 'day-tab' + (date === state.day ? ' selected' : ''),
+      'data-id="' + date + '" aria-pressed="' + (date === state.day) + '"')
+  ).join('') + '</nav>';
+}
+
+function sections() {
+  return '<nav class="sections" aria-label="ส่วนต่าง ๆ ของทริป">' + Object.entries(kinds).map(([key, kind]) => {
+    const count = state.items.filter((item) => item.kind === key).length;
+    return button('<span class="section-icon" aria-hidden="true">' + kind.icon + '</span><span>' + kind.label + '</span>' +
+      (key === 'plan' || !count ? '' : '<small>' + count + '</small>'),
+      'choose-section', 'section' + (key === state.view ? ' selected' : ''),
+      'data-id="' + key + '" aria-pressed="' + (key === state.view) + '"');
+  }).join('') + '</nav>';
+}
+
+function visibleItems() {
+  const filtered = state.items.filter((item) => item.kind === state.view &&
+    (state.view !== 'plan' || item.day === state.day));
+  if (state.view === 'plan') return filtered.sort((left, right) =>
+    (left.time || '99:99').localeCompare(right.time || '99:99'));
+  if (state.view === 'expense') return filtered.sort((left, right) => right.day.localeCompare(left.day));
+  return filtered;
+}
+
+function itemCards(items) {
+  return '<div class="item-list">' + items.map((item) => {
+    const link = safeLink(item.link);
+    const info = item.kind === 'expense' ? dateLabel(item.day) + ' · ' + item.paid_by : '';
+    const marker = item.kind === 'plan' ? esc(item.time?.slice(0, 5) || '—') : kinds[item.kind].icon;
+    const id = 'data-id="' + esc(item.id) + '"';
+    return '<article class="item-card"><div class="item-marker">' + marker + '</div><div class="item-copy">' +
+      '<h3>' + esc(item.title) + '</h3>' + (info ? '<p>' + esc(info) + '</p>' : '') +
+      (item.note ? '<p class="item-note">' + esc(item.note) + '</p>' : '') +
+      (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">เปิดลิงก์ ↗</a>' : '') +
+      '</div><div class="item-actions">' +
+      (item.kind === 'expense' ? '<strong class="item-amount">' + money(item.amount_cents, item.currency) + '</strong>' : '') +
+      (item.kind === 'wish' ? button('ใส่ในแผน', 'move-item', 'button small secondary', id) : '') +
+      button('แก้ไข', 'edit-item', 'button small quiet', id + ' aria-label="แก้ไข ' + esc(item.title) + '"') +
+      '</div></article>';
+  }).join('') + '</div>';
+}
+
+function expenseTotal(items) {
+  const totals = sumExpenses(items);
+  if (!totals.size) return '';
+  return '<div class="totals"><span>ยอดรวม</span>' + [...totals].map(([currency, cents]) =>
+    '<strong>' + money(cents, currency) + '</strong>').join('') + '</div>';
+}
+
+function tripContent(trip) {
+  if (state.loading) return '<div class="panel empty" role="status">กำลังโหลดทริป…</div>';
+  if (state.error) return '<div class="panel empty" role="alert">' + esc(state.error) +
+    button('ลองใหม่', 'retry', 'button secondary') + '</div>';
+  const section = kinds[state.view];
+  const items = visibleItems();
+  return `<div class="workspace-main">
+    <section class="trip-hero">
+      <div><span class="eyebrow">✧ ทริปของฉัน</span><h1>${esc(trip.title)}</h1>
+      <p>${trip.destination ? esc(trip.destination) + ' · ' : ''}${esc(tripDates(trip))}</p></div>
+      ${button('แก้ไขทริป', 'edit-trip', 'button pale')}
+    </section>
+    ${sections()}
+    ${state.view === 'plan' ? dateTabs(trip) : ''}
+    <section class="panel">
+      <div class="panel-head"><div><h2>${state.view === 'plan' ? 'แผนวันที่ ' + dateLabel(state.day) : section.label}</h2>
+      <p>${items.length} รายการ</p></div>
+      ${button('＋ เพิ่ม' + section.singular, 'new-item', 'button primary')}</div>
+      ${state.view === 'expense' ? expenseTotal(items) : ''}
+      ${items.length ? itemCards(items) : '<div class="empty-state"><span aria-hidden="true">' + section.icon + '</span><p>' + section.empty + '</p></div>'}
+    </section>
+  </div>`;
+}
+
+function workspace() {
+  const trip = activeTrip();
+  return '<main id="main" class="wrap workspace">' +
+    '<aside class="sidebar" aria-label="ทริปทั้งหมด"><div class="sidebar-head"><h2>ทริปของฉัน</h2>' +
+    newTrip() + '</div><div class="trip-list">' + state.trips.map((entry) =>
+      button('<strong>' + esc(entry.title) + '</strong><small>' + esc(tripDates(entry)) + '</small>',
+        'open-trip', 'trip-select' + (entry.id === state.tripId ? ' selected' : ''),
+        'data-id="' + esc(entry.id) + '" aria-pressed="' + (entry.id === state.tripId) + '"')
+    ).join('') + '</div></aside>' +
+    (trip ? tripContent(trip) : '<section class="panel empty"><span aria-hidden="true" class="empty-icon">✧</span>' +
+      (state.loading ? '<p role="status">กำลังโหลดทริป…</p>' :
+        state.error ? '<p role="alert">' + esc(state.error) + '</p>' + button('ลองใหม่', 'retry', 'button secondary')
+          : '<h1>วางแผนทริปแรก</h1><p>ตั้งชื่อทริปและเลือกวันเดินทางเพื่อเริ่มจัดแผน</p>' + newTrip()) +
+    '</section>') + '</main>';
+}
+
+function render() {
+  const position = app.querySelector('.day-tabs')?.scrollLeft;
+  app.innerHTML = header() + (state.email || state.demo ? workspace() : landing()) +
+    '<footer class="wrap footer"><span>TripMate</span><span>วางแผนเที่ยวได้จากมือถือและคอมพิวเตอร์</span></footer>';
+  const tabs = app.querySelector('.day-tabs');
+  if (position != null && tabs) tabs.scrollLeft = position;
+}
+
+function field(label, name, value = '', attributes = '') {
+  return '<label>' + label + '<input name="' + name + '" value="' + esc(value) + '" ' + attributes + '></label>';
+}
+
+function currencyPicker(value) {
+  return '<label>สกุลเงิน<select name="currency">' + currencies.map((currency) =>
+    '<option' + (currency === value ? ' selected' : '') + '>' + currency + '</option>').join('') + '</select></label>';
+}
+
+function showModal(title, content, context) {
+  modal = context;
+  dialog.innerHTML = '<div class="modal-head"><h2 id="dialog-title">' + title +
+    '</h2>' + button('×', 'close-dialog', 'icon-button', 'aria-label="ปิด"') + '</div>' + content;
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector('input, select, form button')?.focus();
+}
+
+function form(content, submit, extra = '') {
+  return '<form><div class="form-fields">' + content + '</div><p class="form-error" role="alert" hidden></p>' +
+    '<div class="modal-actions">' + extra + '<button class="button primary" type="submit">' + submit + '</button></div></form>';
+}
+
+function authModal(mode, email = '') {
+  const register = mode === 'register';
+  const verify = mode === 'verify';
+  const title = verify ? 'ยืนยันอีเมล' : register ? 'สมัครสมาชิก' : 'เข้าสู่ระบบ';
+  const disabled = state.configured === false;
+  const unavailable = '<p class="form-hint">' + errors.not_configured + '</p>' +
+    button('ลองทริปตัวอย่าง', 'demo', 'button secondary');
+  const emailField = field('อีเมล', 'email', email, 'type="email" autocomplete="email" maxlength="254" required');
+  const password = field('รหัสผ่าน', 'password', '', register
+    ? 'type="password" autocomplete="new-password" minlength="8" maxlength="72" required placeholder="อย่างน้อย 8 ตัวอักษร"'
+    : 'type="password" autocomplete="current-password" maxlength="72" required');
+  const code = field('รหัสจากอีเมล', 'code', '', 'inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="10" pattern="[0-9]{6,10}" required');
+  const switchAction = verify ? button('ส่งรหัสใหม่', 'resend', 'button quiet') :
+    button(register ? 'มีบัญชีแล้ว' : 'สมัครสมาชิก', register ? 'login' : 'register', 'button quiet');
+  showModal(title, disabled ? unavailable : form(
+    (verify ? '<p class="form-hint">กรอกรหัสยืนยันที่ส่งไปยังอีเมลของคุณ</p>' : '') +
+    emailField + (verify ? code : password), title, switchAction), { type: 'auth', mode });
+}
+
+function tripModal(trip) {
+  const start = trip?.start_date || today();
+  showModal(trip ? 'แก้ไขทริป' : 'สร้างทริปใหม่', form(
+    field('ชื่อทริป', 'title', trip?.title, 'required maxlength="100" placeholder="เช่น ญี่ปุ่นกับเพื่อน"') +
+    field('ปลายทาง', 'destination', trip?.destination, 'maxlength="120" placeholder="เช่น ฟูจิ · โตเกียว"') +
+    '<div class="form-grid">' + field('วันเริ่มเดินทาง', 'start_date', start, 'type="date" required') +
+    field('วันสิ้นสุด', 'end_date', trip?.end_date || start, 'type="date" min="' + start + '" required') + '</div>' +
+    currencyPicker(trip?.currency || 'THB'), trip ? 'บันทึกทริป' : 'สร้างทริป',
+    trip ? button('ลบทริป', 'confirm-delete-trip', 'button destructive') : ''), { type: 'trip', trip });
+}
+
+function itemModal(item, move = false) {
+  const trip = activeTrip();
+  if (!trip) return;
+  const kind = move ? 'plan' : item?.kind ?? state.view;
+  const expense = kind === 'expense';
+  const plan = kind === 'plan';
+  const date = item?.day || state.day || trip.start_date;
+  const dayFields = plan || expense ? '<div class="form-grid">' +
+    field('วันที่', 'day', date, 'type="date" min="' + trip.start_date + '" max="' + trip.end_date + '" required') +
+    (plan ? field('เวลา', 'time', item?.time?.slice(0, 5), 'type="time"') : currencyPicker(item?.currency || trip.currency)) +
+    '</div>' : '';
+  const amountFields = expense ? '<div class="form-grid">' +
+    field('จำนวนเงิน', 'amount', item ? String(item.amount_cents / 100) : '', 'inputmode="decimal" maxlength="12" required') +
+    field('คนจ่าย', 'paid_by', item?.paid_by, 'maxlength="100" required') + '</div>' : '';
+  const label = (move ? 'ใส่ในแผน' : item ? 'แก้ไข' : 'เพิ่ม') + (move ? '' : kinds[kind].singular);
+  showModal(label, form(
+    field('ชื่อ' + kinds[kind].singular, 'title', item?.title, 'maxlength="160" required') + dayFields + amountFields +
+    (expense ? '' : field('ลิงก์แผนที่หรือเว็บไซต์', 'link', item?.link, 'type="url" maxlength="1000" placeholder="https://"')) +
+    '<label>หมายเหตุ<textarea name="note" rows="3" maxlength="2000">' + esc(item?.note) + '</textarea></label>',
+    move ? 'ย้ายเข้าแผน' : 'บันทึก', item && !move ? button('ลบรายการ', 'confirm-delete-item', 'button destructive') : ''),
+    { type: 'item', trip, item, kind, move });
+}
+
+function confirmDelete(type, entry) {
+  const isTrip = type === 'trip';
+  showModal(isTrip ? 'ลบทริปนี้?' : 'ลบรายการนี้?', form(
+    '<p class="form-hint">' + esc(entry.title) + (isTrip ? ' และรายการทั้งหมดในทริปจะถูกลบ' : ' จะถูกลบ') + '</p>',
+    'ยืนยันการลบ', button('ยกเลิก', 'close-dialog', 'button quiet')),
+    { type: 'delete', isTrip, entry });
+}
+
+function formError(message) {
+  const element = dialog.querySelector('.form-error');
+  if (!element) return notify(message);
+  element.hidden = false;
+  element.textContent = message;
+}
+
+async function saveTrip(context, values) {
+  const { trip } = context;
+  const patch = {
+    title: values.title.trim(), destination: values.destination.trim(), currency: values.currency,
+    start_date: values.start_date, end_date: values.end_date,
+  };
+  const days = dateRange(patch.start_date, patch.end_date);
+  if (!patch.title) throw issue('กรุณาใส่ชื่อทริป');
+  if (!days.length) throw issue('เลือกช่วงวันเดินทางตั้งแต่ 1 ถึง 366 วัน');
+  if (state.demo && trip && state.items.some((item) => item.day && !days.includes(item.day))) {
+    throw issue(errors.trip_dates_exclude_items);
+  }
+  context.requestId ??= crypto.randomUUID();
+  const record = { ...patch, id: trip?.id ?? context.requestId };
+  if (state.demo) {
+    const trips = trip ? state.trips.map((entry) => entry.id === trip.id ? record : entry) : [record, ...state.trips];
+    storeDemo({ ...demoData, trips });
+  } else {
+    const saved = await api(trip ? 'editTrip' : 'createTrip', record);
+    state.trips = trip ? state.trips.map((entry) => entry.id === trip.id ? saved : entry) : [saved, ...state.trips];
+  }
+  dialog.close();
+  await openTrip(record.id, trip ? state.day : null);
+  notify(trip ? 'บันทึกทริปแล้ว' : 'สร้างทริปแล้ว');
+}
+
+async function saveItem(context, values) {
+  const { trip, item, kind, move } = context;
+  const expense = kind === 'expense';
+  const link = safeLink(values.link?.trim());
+  if (values.link?.trim() && !link) throw issue('กรุณาใช้ลิงก์ที่ขึ้นต้นด้วย https:// หรือ http://');
+  const cents = expense ? amountInCents(values.amount) : null;
+  if (expense && (!cents || !values.paid_by.trim())) throw issue('ใส่ยอดเงินมากกว่า 0 และระบุคนจ่าย');
+  if (!values.title.trim()) throw issue('กรุณาใส่ชื่อรายการ');
+  context.requestId ??= crypto.randomUUID();
+  const record = {
+    id: item?.id ?? context.requestId, trip_id: trip.id, kind, title: values.title.trim(),
+    day: values.day || null, time: values.time || null, note: values.note.trim(), link,
+    amount_cents: cents, currency: expense ? values.currency : null, paid_by: values.paid_by?.trim() || '',
+  };
+  if (state.demo) {
+    const items = item ? demoData.items.map((entry) => entry.id === item.id ? record : entry) : [...demoData.items, record];
+    storeDemo({ ...demoData, items });
+  } else {
+    const saved = await api(item ? 'editItem' : 'createItem', record);
+    state.items = item ? state.items.map((entry) => entry.id === item.id ? saved : entry) : [...state.items, saved];
+  }
+  if (move) {
+    state.view = 'plan';
+    state.day = record.day;
+    syncUrl();
+  }
+  dialog.close();
+  render();
+  notify(move ? 'ย้ายรายการเข้าแผนแล้ว' : 'บันทึกรายการแล้ว');
+}
+
+async function remove(context) {
+  const { isTrip, entry } = context;
+  if (state.demo) {
+    const trips = isTrip ? demoData.trips.filter((trip) => trip.id !== entry.id) : demoData.trips;
+    const items = demoData.items.filter((item) => (isTrip ? item.trip_id : item.id) !== entry.id);
+    storeDemo({ trips, items });
+  } else {
+    await api(isTrip ? 'deleteTrip' : 'deleteItem', { id: entry.id });
+    if (isTrip) state.trips = state.trips.filter((trip) => trip.id !== entry.id);
+    else state.items = state.items.filter((item) => item.id !== entry.id);
+  }
+  dialog.close();
+  if (isTrip) await loadTrips();
+  else render();
+  notify(isTrip ? 'ลบทริปแล้ว' : 'ลบรายการแล้ว');
+}
+
+dialog.addEventListener('input', (event) => {
+  if (event.target.name !== 'start_date') return;
+  const end = event.target.form.elements.end_date;
+  end.min = event.target.value;
+  if (end.value < end.min) end.value = end.min;
+});
+
+dialog.addEventListener('cancel', (event) => {
+  if (dialog.querySelector('form[aria-busy="true"]')) event.preventDefault();
+});
+
+dialog.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formElement = event.target;
+  if (formElement.getAttribute('aria-busy') === 'true') return;
+  const context = modal;
+  const values = Object.fromEntries(new FormData(formElement));
+  const controls = [...formElement.querySelectorAll('button'), dialog.querySelector('.icon-button')];
+  controls.forEach((control) => { control.disabled = true; });
+  formElement.setAttribute('aria-busy', 'true');
+  formElement.querySelector('.form-error').hidden = true;
+  try {
+    if (context.type === 'auth') {
+      const result = await api(context.mode, values);
+      if (result.pending) authModal('verify', values.email);
+      else {
+        state.email = result.email;
+        state.demo = false;
+        state.tripId = null;
+        state.day = null;
+        dialog.close();
+        await loadTrips();
+      }
+    } else if (context.type === 'trip') await saveTrip(context, values);
+    else if (context.type === 'item') await saveItem(context, values);
+    else if (context.type === 'delete') await remove(context);
+  } catch (error) {
+    if (dialog.open) formError(error.message);
+    else notify(error.message);
+  } finally {
+    formElement.removeAttribute('aria-busy');
+    controls.forEach((control) => { control.disabled = false; });
+  }
+});
+
+async function handleAction(action, id, element) {
+  switch (action) {
+    case 'login': case 'register':
+      authModal(action);
+      break;
+    case 'resend': {
+      element.disabled = true;
+      try {
+        await api('resend', { email: dialog.querySelector('[name="email"]').value });
+        notify('ส่งรหัสยืนยันแล้ว');
+      } finally { element.disabled = false; }
+      break;
+    }
+    case 'demo':
+      dialog.close();
+      state.demo = true;
+      await loadTrips();
+      break;
+    case 'exit-demo':
+      ++detailRequest;
+      state.demo = false;
+      state.tripId = null;
+      state.day = null;
+      state.trips = [];
+      state.items = [];
+      state.loading = false;
+      syncUrl();
+      render();
+      if (state.email) await loadTrips();
+      break;
+    case 'logout':
+      element.disabled = true;
+      try { await api('logout', {}); }
+      finally {
+        ++detailRequest;
+        state.email = null;
+        state.trips = [];
+        state.items = [];
+        state.tripId = null;
+        state.day = null;
+        state.loading = false;
+        syncUrl();
+        render();
+      }
+      break;
+    case 'retry':
+      await loadTrips();
+      break;
+    case 'new-trip':
+      tripModal();
+      break;
+    case 'edit-trip':
+      if (activeTrip()) tripModal(activeTrip());
+      break;
+    case 'open-trip':
+      await openTrip(id);
+      break;
+    case 'choose-day':
+      state.day = id;
+      syncUrl();
+      render();
+      app.querySelector('.day-tab.selected')?.focus({ preventScroll: true });
+      break;
+    case 'choose-section':
+      state.view = id;
+      render();
+      app.querySelector('.section.selected')?.focus({ preventScroll: true });
+      break;
+    case 'new-item':
+      itemModal();
+      break;
+    case 'edit-item': case 'move-item':
+      if (currentItem(id)) itemModal(currentItem(id), action === 'move-item');
+      break;
+    case 'confirm-delete-trip':
+      confirmDelete('trip', modal.trip);
+      break;
+    case 'confirm-delete-item':
+      confirmDelete('item', modal.item);
+      break;
+    case 'close-dialog':
+      dialog.close();
+      break;
+  }
+}
+
+document.addEventListener('click', (event) => {
+  const element = event.target.closest('[data-action]');
+  if (!element) return;
+  handleAction(element.dataset.action, element.dataset.id, element).catch((error) => {
+    if (dialog.open) formError(error.message);
+    else notify(error.message);
+  });
+});
+
+async function boot() {
+  render();
+  if (state.demo) return loadTrips();
+  try {
+    const result = await api('session');
+    state.configured = result.configured;
+    state.email = result.email;
+    if (state.email || state.demo) return loadTrips();
+  } catch (error) {
+    notify(error.message);
+  }
+  state.loading = false;
+  render();
+}
+
+void boot();
