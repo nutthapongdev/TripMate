@@ -1,29 +1,35 @@
-name: Supabase migrations
+name: TripMate production
 
 on:
   push:
     branches: [main]
-    paths:
-      - 'supabase/migrations/**'
   workflow_dispatch:
     inputs:
       register_existing:
         description: Mark the two migrations already applied to TripMate as applied
         type: boolean
         default: false
+      publish:
+        description: Build and deploy TripMate to Vercel
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: tripmate-production-migrations
+  group: tripmate-production
   cancel-in-progress: false
 
 jobs:
-  migrate:
+  release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    env:
+      VERCEL_CLI: vercel@65.11.0
+      VERCEL_SCOPE: nutthapongs-projects
+      VERCEL_PROJECT: tripmate
     steps:
       - name: Download the committed source
         env:
@@ -34,6 +40,32 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/tripmate"
           gh api "repos/${TRIPMATE_REPOSITORY}/tarball/${TRIPMATE_COMMIT}" > "${RUNNER_TEMP}/tripmate.tar.gz"
           tar -xzf "${RUNNER_TEMP}/tripmate.tar.gz" --strip-components=1 -C "${RUNNER_TEMP}/tripmate"
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Check TripMate
+        working-directory: ${{ runner.temp }}/tripmate
+        run: |
+          npm run build
+          npm test
+
+      - name: Prepare the Vercel production build
+        if: github.event_name == 'push' || inputs.publish
+        working-directory: ${{ runner.temp }}/tripmate
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ -z "${VERCEL_TOKEN}" ]; then
+            echo "::error::Configure the VERCEL_TOKEN GitHub Actions secret for TripMate."
+            exit 1
+          fi
+          npx --yes "${VERCEL_CLI}" link --yes --scope "${VERCEL_SCOPE}" --project "${VERCEL_PROJECT}" --token "${VERCEL_TOKEN}"
+          npx --yes "${VERCEL_CLI}" pull --yes --environment=production --token "${VERCEL_TOKEN}"
+          npx --yes "${VERCEL_CLI}" build --prod --token "${VERCEL_TOKEN}"
 
       - name: Install Supabase CLI
         uses: supabase/setup-cli@v3
@@ -57,3 +89,15 @@ jobs:
             supabase migration repair --db-url "${SUPABASE_DB_URL}" --status applied 20261207000000 20261207000100
           fi
           supabase db push --db-url "${SUPABASE_DB_URL}" --yes
+
+      - name: Deploy the build to Vercel production
+        if: github.event_name == 'push' || inputs.publish
+        working-directory: ${{ runner.temp }}/tripmate
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: npx --yes "${VERCEL_CLI}" deploy --prebuilt --prod --token "${VERCEL_TOKEN}"
+
+      - name: Verify the production API
+        if: github.event_name == 'push' || inputs.publish
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-delay 3             --max-time 15 'https://tripmate-ten-green.vercel.app/api/tripmate?action=session'             | jq -e '.configured == true'

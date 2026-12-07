@@ -30,11 +30,11 @@ API ใช้คุกกี้ HttpOnly และส่ง access token ขอ�
 
 ## Deploy บน Vercel
 
-1. Import repo `nutthapongdev/TripMate` เข้า Vercel เลือกโฟลเดอร์รากของ repo
-2. ใช้ค่า `vercel.json` ใน repo ซึ่งกำหนดให้ใช้ไฟล์หน้าเว็บใน `public` และ API ที่ `/api/tripmate`
-3. เพิ่ม `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` และ `APP_URL` ใน Project → Settings → Environment Variables ตั้ง `APP_URL` เป็น URL HTTPS ของ TripMate แล้ว deploy
-4. ตั้ง Supabase Authentication → URL Configuration → Site URL ให้ตรงกับ URL เว็บจริง
-5. ทดสอบสมัครด้วยบัญชีทดสอบ ยืนยันอีเมล สร้างทริป เพิ่มรายการ เข้าระบบจากอีกเบราว์เซอร์ และตรวจว่าบัญชีอื่นเปิดทริปเดียวกันไม่ได้
+ตั้ง Production Environment Variables ของโปรเจกต์ Vercel `tripmate` ให้ครบ แล้วเพิ่ม Access Token ที่มีสิทธิ์ deploy ในทีม `nutthapongs-projects` เป็น GitHub Actions secret ชื่อ `VERCEL_TOKEN`
+
+เมื่อ push เข้า `main` workflow **TripMate production** จะดาวน์โหลดซอร์สของ commit นั้น ตรวจและ build เว็บ รัน Supabase migrations แล้วส่งผล build ไป Vercel พร้อมตรวจ API ที่โดเมน production
+
+หากต้องการรันเอง ให้เปิด Actions → **TripMate production** → **Run workflow** จาก `main` ปิดตัวเลือก **Build and deploy TripMate to Vercel** เมื่อจะรัน migration อย่างเดียว
 
 ## เครดิตภาพ
 
@@ -52,4 +52,4 @@ Google Maps เปิดด้วยลิงก์มาตรฐานแล�
 
 เพิ่ม GitHub Actions secret ชื่อ `SUPABASE_DB_URL` ด้วย Connection string แบบ **Session pooler** ของโปรเจกต์ TripMate หากรหัสผ่านมีอักขระพิเศษให้เข้ารหัสส่วนรหัสผ่านของ URL ก่อนบันทึก
 
-สำหรับฐานข้อมูล TripMate ที่รันสอง migration แรกผ่าน SQL Editor แล้ว ให้รัน workflow **Supabase migrations** จาก `main` ครั้งแรกโดยเลือก **Mark the two migrations already applied to TripMate as applied** เพื่อบันทึกประวัติเดิม จากนั้นทุก push เข้า `main` ที่แก้ไฟล์ใน `supabase/migrations/` จะรัน migration ที่ยังไม่เคยใช้ตามลำดับ
+สำหรับฐานข้อมูล TripMate ที่รันสอง migration แรกผ่าน SQL Editor แล้ว ให้รัน workflow **TripMate production** จาก `main` ครั้งแรกโดยเลือก **Mark the two migrations already applied to TripMate as applied** เพื่อบันทึกประวัติเดิม จากนั้นทุก push เข้า `main` จะรัน migration ที่ยังไม่เคยใช้ตามลำดับ ก่อน deploy เว็บ
