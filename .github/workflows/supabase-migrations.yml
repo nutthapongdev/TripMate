@@ -28,8 +28,8 @@ jobs:
     timeout-minutes: 20
     env:
       VERCEL_CLI: vercel@65.11.0
-      VERCEL_SCOPE: nutthapongs-projects
-      VERCEL_PROJECT: tripmate
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
     steps:
       - name: Download the committed source
         env:
@@ -63,7 +63,10 @@ jobs:
             echo "::error::Configure the VERCEL_TOKEN GitHub Actions secret for TripMate."
             exit 1
           fi
-          npx --yes "${VERCEL_CLI}" link --yes --scope "${VERCEL_SCOPE}" --project "${VERCEL_PROJECT}" --token "${VERCEL_TOKEN}"
+          if [ -z "${VERCEL_ORG_ID}" ] || [ -z "${VERCEL_PROJECT_ID}" ]; then
+            echo "::error::Configure the TripMate Vercel team and project IDs in GitHub Actions variables."
+            exit 1
+          fi
           npx --yes "${VERCEL_CLI}" pull --yes --environment=production --token "${VERCEL_TOKEN}"
           npx --yes "${VERCEL_CLI}" build --prod --token "${VERCEL_TOKEN}"
 

@@ -30,7 +30,7 @@ API ใช้คุกกี้ HttpOnly และส่ง access token ขอ�
 
 ## Deploy บน Vercel
 
-ตั้ง Production Environment Variables ของโปรเจกต์ Vercel `tripmate` ให้ครบ แล้วเพิ่ม Access Token ที่มีสิทธิ์ deploy ในทีม `nutthapongs-projects` เป็น GitHub Actions secret ชื่อ `VERCEL_TOKEN`
+ตั้ง Production Environment Variables ของโปรเจกต์ Vercel `tripmate` ให้ครบ ใน GitHub Actions ให้เพิ่ม `VERCEL_TOKEN` เป็น secret และกำหนด `VERCEL_ORG_ID` กับ `VERCEL_PROJECT_ID` เป็น repository variables จาก Team ID และ Project ID ของ Vercel
 
 เมื่อ push เข้า `main` workflow **TripMate production** จะดาวน์โหลดซอร์สของ commit นั้น ตรวจและ build เว็บ รัน Supabase migrations แล้วส่งผล build ไป Vercel พร้อมตรวจ API ที่โดเมน production
 
