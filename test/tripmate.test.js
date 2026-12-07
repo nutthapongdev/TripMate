@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { dateRange, amountInCents, safeLink, sumExpenses } from '../public/model.js';
 import { handler } from '../api/tripmate.js';
 
@@ -35,6 +36,7 @@ async function request(action, { method = 'GET', body, cookie, origin = 'https:/
 }
 
 test('requires account credentials and same-origin writes, keeping tokens off the response body', async (t) => {
+  const userId = 'a2000000-0000-4000-8000-000000000001';
   const previous = process.env.SUPABASE_URL;
   const previousKey = process.env.SUPABASE_PUBLISHABLE_KEY;
   process.env.SUPABASE_URL = 'https://test.supabase.co';
@@ -48,7 +50,7 @@ test('requires account credentials and same-origin writes, keeping tokens off th
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.endsWith('grant_type=password')) {
       assert.equal(JSON.parse(options.body).email, 'demo@example.com');
-      return Response.json({ access_token: 'access', refresh_token: 'refresh', user: { email: 'demo@example.com' } });
+      return Response.json({ access_token: 'access', refresh_token: 'refresh', user: { email: 'demo@example.com', id: userId } });
     }
     assert.equal(options.headers.Authorization, 'Bearer access');
     const payload = JSON.parse(options.body);
@@ -59,7 +61,7 @@ test('requires account credentials and same-origin writes, keeping tokens off th
   assert.equal((await request('trips')).status, 401);
   assert.equal((await request('login', { method: 'POST', origin: 'https://other.example', body: {} })).status, 403);
   const login = await request('login', { method: 'POST', body: { email: 'demo@example.com', password: 'example123' } });
-  assert.deepEqual(login.result, { email: 'demo@example.com' });
+  assert.deepEqual(login.result, { email: 'demo@example.com', userId });
   assert.ok(login.headers.getSetCookie().every((entry) => entry.includes('HttpOnly') && entry.includes('SameSite=Lax')));
   assert.match(login.headers.get('Cache-Control'), /no-store/);
   const trip = await request('createTrip', {
@@ -67,6 +69,47 @@ test('requires account credentials and same-origin writes, keeping tokens off th
     body: { id: 'a1000000-0000-4000-8000-000000000001', owner_id: 'spoofed', title: 'Japan' },
   });
   assert.equal(trip.result.title, 'Japan');
+});
+
+test('creates and redeems invitations through authenticated RPCs using a digest', async (t) => {
+  const previous = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY,
+  };
+  process.env.SUPABASE_URL = 'https://test.supabase.co';
+  process.env.SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_example';
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const tripId = 'a1000000-0000-4000-8000-000000000001';
+  const expiresAt = '2026-12-14T00:00:00Z';
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer access');
+    const rpc = new URL(url).pathname.split('/').at(-1);
+    calls.push([rpc, JSON.parse(options.body)]);
+    if (rpc === 'trip_invite_create') return Response.json(expiresAt);
+    if (rpc === 'trip_invite_accept' && calls.length === 2) return Response.json(tripId);
+    return Response.json({ message: 'invite_unavailable', code: 'P0001' }, { status: 400 });
+  });
+  const post = { method: 'POST', cookie: 'tripmate_access=access' };
+  assert.equal((await request('acceptInvite', { ...post, cookie: '', body: { invite: 'a'.repeat(64) } })).status, 401);
+  assert.equal((await request('acceptInvite', { ...post, body: { invite: 'bad' } })).result.code, 'invite_unavailable');
+  const created = await request('createInvite', { ...post, body: { trip_id: tripId } });
+  assert.equal(created.status, 200);
+  assert.equal(created.result.expiresAt, expiresAt);
+  assert.match(created.result.invite, /^[a-f0-9]{64}$/);
+  const digest = createHash('sha256').update(created.result.invite).digest('hex');
+  assert.deepEqual(calls[0], ['trip_invite_create', { p_trip: tripId, p_digest: digest }]);
+
+  const accept = { ...post, body: { invite: created.result.invite } };
+  assert.deepEqual((await request('acceptInvite', accept)).result, { tripId });
+  assert.deepEqual(calls[1], ['trip_invite_accept', { p_digest: digest }]);
+  assert.equal((await request('acceptInvite', accept)).result.code, 'invite_unavailable');
 });
 
 test('resolves map share redirects without following an unapproved host', async (t) => {

@@ -11,9 +11,10 @@ const toast = document.querySelector('#toast');
 const demoKey = 'tripmate-demo-v1';
 const initial = new URL(location.href).searchParams;
 const state = {
-  email: null, configured: null, demo: initial.get('demo') === '1',
+  email: null, userId: null, configured: null, demo: initial.get('demo') === '1',
   trips: [], items: [], tripId: initial.get('trip'), day: initial.get('day'),
   view: 'plan', loading: true, error: '',
+  invite: new URLSearchParams(location.hash.slice(1)).get('invite'), inviteError: '',
 };
 let demoData;
 let toastTimer;
@@ -26,6 +27,7 @@ const esc = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) 
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const activeTrip = () => state.trips.find((trip) => trip.id === state.tripId);
 const currentItem = (id) => state.items.find((item) => item.id === id);
+const ownsTrip = (trip) => state.demo || Boolean(state.userId && state.userId === trip.owner_id);
 
 const errors = {
   invalid_credentials: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
@@ -44,6 +46,9 @@ const errors = {
   connection_failed: 'เชื่อมต่อระบบไม่ได้ กรุณาลองใหม่',
   item_outside_trip_dates: 'วันที่ของรายการต้องอยู่ในช่วงวันเดินทาง',
   trip_dates_exclude_items: 'ย้ายกิจกรรมหรือรายจ่ายที่อยู่นอกช่วงวันใหม่ก่อนเปลี่ยนวันที่ทริป',
+  trip_owner_required: 'เจ้าของทริปเท่านั้นที่จัดการคำเชิญและสมาชิกได้',
+  invite_pending: 'มีลิงก์ที่ยังใช้งานได้อยู่ ลองเปิดหน้าชวนเพื่อนอีกครั้ง',
+  invite_unavailable: 'ลิงก์นี้หมดอายุ ถูกยกเลิก หรือถูกใช้แล้ว ขอให้เจ้าของทริปส่งลิงก์ใหม่',
 };
 
 function issue(message) { return new Error(message); }
@@ -70,6 +75,7 @@ async function api(action, data, tripId) {
   if (!response.ok) {
     if (response.status === 401 && state.email) {
       state.email = null;
+      state.userId = null;
       state.trips = [];
       state.items = [];
       dialog.close();
@@ -101,7 +107,8 @@ function syncUrl() {
   if (state.demo) query.set('demo', '1');
   if (state.tripId) query.set('trip', state.tripId);
   if (state.day) query.set('day', state.day);
-  history.replaceState({}, '', '/' + (query.size ? '?' + query : ''));
+  const fragment = state.invite ? '#invite=' + encodeURIComponent(state.invite) : '';
+  history.replaceState({}, '', '/' + (query.size ? '?' + query : '') + fragment);
 }
 
 async function openTrip(id, preferredDay) {
@@ -190,6 +197,18 @@ function landing() {
   </main>`;
 }
 
+function inviteLanding() {
+  const actions = state.email ? button('เข้าร่วมทริป', 'accept-invite', 'button primary') :
+    button('เข้าสู่ระบบ', 'login', 'button primary') + button('สมัครสมาชิก', 'register', 'button secondary');
+  return '<main id="main" class="wrap invite-page"><section class="panel">' +
+    '<h1>คำเชิญเข้าร่วมทริป</h1>' +
+    '<p>' + (state.email ? 'เมื่อเข้าร่วม คุณจะแก้ไขแผนเที่ยว ร้านอาหาร และรายจ่ายได้ เจ้าของทริปจะเห็นอีเมลบัญชีของคุณ' :
+      'เข้าสู่ระบบหรือสมัครสมาชิกเพื่อรับคำเชิญและเริ่มวางแผนเที่ยวด้วยกัน') + '</p>' +
+    (state.inviteError ? '<p class="form-error" role="alert">' + esc(state.inviteError) + '</p>' : '') +
+    '<div class="landing-actions">' + actions + button('กลับหน้า TripMate', 'dismiss-invite', 'button quiet') +
+    '</div></section></main>';
+}
+
 function dateTabs(trip) {
   const days = dateRange(trip.start_date, trip.end_date);
   return '<nav class="day-tabs" aria-label="เลือกวันเดินทาง">' + days.map((date, index) =>
@@ -225,7 +244,7 @@ function externalLink(url, label, className = '') {
     esc(label) + '</a>';
 }
 
-function openTikTokSearch(event, link) {
+function showMobileTikTok(event, link) {
   const { userAgent, platform, maxTouchPoints } = navigator;
   const android = /Android/i.test(userAgent);
   const ios = /iPhone|iPad|iPod/i.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1);
@@ -237,9 +256,19 @@ function openTikTokSearch(event, link) {
   if (!keyword) return;
   event.preventDefault();
 
-  const searchPath = 'search/tabs?keyword=' + encodeURIComponent(keyword);
-  if (android && /Chrome\//.test(userAgent)) {
-    location.assign('intent://' + searchPath + '#Intent;scheme=snssdk1233;S.browser_fallback_url=' +
+  showModal('ค้นหาใน TikTok', '<div class="form-fields">' +
+    field('คำค้น', 'tiktok_keyword', keyword, 'readonly') +
+    '<p class="form-hint" role="status">คัดลอกคำค้น แล้ววางในช่องค้นหาของแอป TikTok</p>' +
+    '<div class="tiktok-actions">' + button('คัดลอกคำค้น', 'copy-tiktok', 'button secondary') +
+    button('เปิดแอป TikTok', 'open-tiktok', 'button primary') +
+    externalLink(webUrl.href, 'ค้นหาบนเว็บ', 'button quiet') + '</div></div>',
+  { type: 'tiktok', webUrl, chromeAndroid: android && /Chrome\//.test(userAgent) });
+}
+
+function openTikTokApp({ webUrl, chromeAndroid }) {
+  const appPath = 'search/tabs?keyword=' + encodeURIComponent(webUrl.searchParams.get('q'));
+  if (chromeAndroid) {
+    location.assign('intent://' + appPath + '#Intent;scheme=snssdk1233;S.browser_fallback_url=' +
       encodeURIComponent(webUrl.href) + ';end');
     return;
   }
@@ -258,7 +287,7 @@ function openTikTokSearch(event, link) {
   }, 1800);
   document.addEventListener('visibilitychange', cancelWhenHidden);
   window.addEventListener('pagehide', stopFallback);
-  location.assign('snssdk1233://' + searchPath);
+  location.assign('snssdk1233://' + appPath);
 }
 
 function itemCards(items, trip) {
@@ -318,7 +347,10 @@ function tripContent(trip) {
     <section class="trip-hero">
       <div><h1>${esc(trip.title)}</h1>
       <p>${trip.destination ? esc(trip.destination) + ' · ' : ''}${esc(tripDates(trip))}</p></div>
-      ${button('แก้ไขทริป', 'edit-trip', 'button pale')}
+      <div class="trip-hero-actions">
+        ${!state.demo && ownsTrip(trip) ? button('ชวนเพื่อน', 'share-trip', 'button pale') : ''}
+        ${button('แก้ไขทริป', 'edit-trip', 'button pale')}
+      </div>
     </section>
     ${sections()}
     ${state.view === 'plan' ? dateTabs(trip) : ''}
@@ -338,7 +370,8 @@ function workspace() {
   return '<main id="main" class="wrap workspace">' +
     '<aside class="sidebar" aria-label="ทริปทั้งหมด"><div class="sidebar-head"><h2>ทริปของฉัน</h2>' +
     newTrip() + '</div><div class="trip-list">' + state.trips.map((entry) =>
-      button('<strong>' + esc(entry.title) + '</strong><small>' + esc(tripDates(entry)) + '</small>',
+      button('<strong>' + esc(entry.title) + '</strong><small>' + esc(tripDates(entry)) +
+        (ownsTrip(entry) ? '' : ' · ทริปที่แชร์') + '</small>',
         'open-trip', 'trip-select' + (entry.id === state.tripId ? ' selected' : ''),
         'data-id="' + esc(entry.id) + '" aria-pressed="' + (entry.id === state.tripId) + '"')
     ).join('') + '</div></aside>' +
@@ -353,7 +386,8 @@ function render() {
   activeMap?.remove();
   activeMap = null;
   const position = app.querySelector('.day-tabs')?.scrollLeft;
-  app.innerHTML = header() + (state.email || state.demo ? workspace() : landing()) +
+  app.innerHTML = header() + (state.invite && !state.demo ? inviteLanding() :
+    state.email || state.demo ? workspace() : landing()) +
     '<footer class="wrap footer"><span>TripMate</span></footer>';
   const tabs = app.querySelector('.day-tabs');
   if (position != null && tabs) tabs.scrollLeft = position;
@@ -412,7 +446,59 @@ function tripModal(trip) {
     '<div class="form-grid">' + pickerField('วันเริ่มเดินทาง', 'start_date', 'date', start) +
     pickerField('วันสิ้นสุด', 'end_date', 'date', trip?.end_date || start, { min: start }) + '</div>' +
     currencyPicker(trip?.currency || 'THB'), trip ? 'บันทึกทริป' : 'สร้างทริป',
-    trip ? button('ลบทริป', 'confirm-delete-trip', 'button destructive') : ''), { type: 'trip', trip });
+    trip && ownsTrip(trip) ? button('ลบทริป', 'confirm-delete-trip', 'button destructive') : ''), { type: 'trip', trip });
+}
+
+function sharingModal(trip, sharing, inviteLink = '') {
+  const expiry = sharing.invite_expires_at;
+  const invite = expiry
+    ? '<p class="form-hint">ใช้ได้ครั้งเดียว · หมดอายุ ' +
+      esc(new Date(expiry).toLocaleDateString('th-TH', { dateStyle: 'medium' })) + '</p>' +
+      (inviteLink ? '<div class="invite-copy">' + field('ลิงก์เชิญ', 'invite_link', inviteLink, 'readonly') +
+        button('คัดลอกลิงก์', 'copy-invite', 'button secondary') + '</div>' : '') +
+      button('ยกเลิกลิงก์เชิญ', 'revoke-invite', 'button small quiet')
+    : button('สร้างลิงก์เชิญ', 'create-invite', 'button primary');
+  const members = sharing.members.length
+    ? '<ul class="share-members">' + sharing.members.map((member) =>
+      '<li><span>' + esc(member.email || 'สมาชิกทริป') + '</span>' +
+      button('เอาออก', 'remove-member', 'button small quiet',
+        'data-id="' + esc(member.id) + '" aria-label="นำ ' + esc(member.email || 'สมาชิก') + ' ออกจากทริป"') + '</li>'
+    ).join('') + '</ul>'
+    : '<p class="form-hint">ยังไม่มีเพื่อนเข้าร่วม</p>';
+  showModal('ชวนเพื่อนเข้าทริป', '<div class="form-fields sharing-controls">' +
+    '<p class="form-hint">ส่งลิงก์ให้เพื่อนที่ต้องการให้ช่วยแก้ไขทริป ลิงก์ใช้ได้หนึ่งคนภายใน 7 วัน</p>' +
+    '<div class="share-invite">' + invite + '</div><h3>คนที่เข้าร่วม</h3>' + members +
+    '<p class="form-error" role="alert" hidden></p></div>', { type: 'sharing', trip, sharing, inviteLink });
+}
+
+async function changeSharing(action, memberId) {
+  const { trip, sharing, inviteLink } = modal;
+  const panel = dialog.querySelector('.sharing-controls');
+  if (panel.getAttribute('aria-busy') === 'true') return;
+  const buttons = [...dialog.querySelectorAll('button')];
+  panel.setAttribute('aria-busy', 'true');
+  buttons.forEach((control) => { control.disabled = true; });
+  panel.querySelector('.form-error').hidden = true;
+  try {
+    const payload = { trip_id: trip.id };
+    if (action === 'create-invite') {
+      const result = await api('createInvite', payload);
+      const link = new URL('/', location.origin);
+      link.hash = 'invite=' + result.invite;
+      sharingModal(trip, { ...sharing, invite_expires_at: result.expiresAt }, link.href);
+    } else if (action === 'revoke-invite') {
+      await api('revokeInvite', payload);
+      sharingModal(trip, { ...sharing, invite_expires_at: null });
+      notify('ยกเลิกลิงก์แล้ว');
+    } else {
+      await api('removeMember', { ...payload, member_id: memberId });
+      sharingModal(trip, { ...sharing, members: sharing.members.filter((member) => member.id !== memberId) }, inviteLink);
+      notify('นำสมาชิกออกแล้ว');
+    }
+  } finally {
+    panel.removeAttribute('aria-busy');
+    buttons.forEach((control) => { control.disabled = false; });
+  }
 }
 
 function placeFields(item) {
@@ -644,7 +730,7 @@ dialog.addEventListener('input', (event) => {
 });
 
 dialog.addEventListener('cancel', (event) => {
-  if (dialog.querySelector('form[aria-busy="true"]')) event.preventDefault();
+  if (dialog.querySelector('[aria-busy="true"]')) event.preventDefault();
 });
 
 dialog.addEventListener('submit', async (event) => {
@@ -663,6 +749,7 @@ dialog.addEventListener('submit', async (event) => {
       if (result.pending) authModal('verify', values.email);
       else {
         state.email = result.email;
+        state.userId = result.userId;
         state.demo = false;
         state.tripId = null;
         state.day = null;
@@ -717,6 +804,7 @@ async function handleAction(action, id, element) {
       finally {
         ++detailRequest;
         state.email = null;
+        state.userId = null;
         state.trips = [];
         state.items = [];
         state.tripId = null;
@@ -734,6 +822,54 @@ async function handleAction(action, id, element) {
       break;
     case 'edit-trip':
       if (activeTrip()) tripModal(activeTrip());
+      break;
+    case 'share-trip': {
+      const trip = activeTrip();
+      if (!trip || state.demo || !ownsTrip(trip)) break;
+      element.disabled = true;
+      try {
+        const sharing = await api('sharing', undefined, trip.id);
+        if (state.email && state.tripId === trip.id) sharingModal(trip, sharing);
+      } finally { element.disabled = false; }
+      break;
+    }
+    case 'create-invite': case 'revoke-invite': case 'remove-member':
+      if (modal?.type === 'sharing') await changeSharing(action, id);
+      break;
+    case 'copy-invite': {
+      const input = dialog.querySelector('[name="invite_link"]');
+      try {
+        await navigator.clipboard.writeText(input.value);
+        notify('คัดลอกลิงก์แล้ว');
+      } catch {
+        input.focus();
+        input.select();
+        formError('กดคัดลอกจากช่องลิงก์เพื่อส่งให้เพื่อน');
+      }
+      break;
+    }
+    case 'accept-invite':
+      if (!state.invite || !state.email) break;
+      element.disabled = true;
+      try {
+        const { tripId } = await api('acceptInvite', { invite: state.invite });
+        state.invite = null;
+        state.inviteError = '';
+        state.tripId = tripId;
+        state.day = null;
+        syncUrl();
+        await loadTrips();
+        notify('เข้าร่วมทริปแล้ว');
+      } catch (error) {
+        state.inviteError = error.message;
+        render();
+      } finally { element.disabled = false; }
+      break;
+    case 'dismiss-invite':
+      state.invite = null;
+      state.inviteError = '';
+      syncUrl();
+      render();
       break;
     case 'open-trip':
       await openTrip(id);
@@ -755,6 +891,22 @@ async function handleAction(action, id, element) {
     case 'search-place':
       await findPlaces(element);
       break;
+    case 'copy-tiktok': {
+      const input = dialog.querySelector('[name="tiktok_keyword"]');
+      const feedback = dialog.querySelector('[role="status"]');
+      try {
+        await navigator.clipboard.writeText(input.value);
+        feedback.textContent = 'คัดลอกแล้ว เปิดแอปแล้ววางในช่องค้นหาได้เลย';
+      } catch {
+        input.focus();
+        input.select();
+        feedback.textContent = 'กดค้างที่คำค้นเพื่อคัดลอก';
+      }
+      break;
+    }
+    case 'open-tiktok':
+      if (modal?.type === 'tiktok') openTikTokApp(modal);
+      break;
     case 'new-item':
       itemModal();
       break;
@@ -762,7 +914,7 @@ async function handleAction(action, id, element) {
       if (currentItem(id)) itemModal(currentItem(id), action === 'move-item');
       break;
     case 'confirm-delete-trip':
-      confirmDelete('trip', modal.trip);
+      if (modal?.trip && ownsTrip(modal.trip)) confirmDelete('trip', modal.trip);
       break;
     case 'confirm-delete-item':
       confirmDelete('item', modal.item);
@@ -776,7 +928,7 @@ async function handleAction(action, id, element) {
 document.addEventListener('click', (event) => {
   const tiktok = event.target.closest('a.tiktok-search-link');
   if (tiktok) {
-    openTikTokSearch(event, tiktok);
+    showMobileTikTok(event, tiktok);
     return;
   }
   const element = event.target.closest('[data-action]');
@@ -794,6 +946,7 @@ async function boot() {
     const result = await api('session');
     state.configured = result.configured;
     state.email = result.email;
+    state.userId = result.userId;
     if (state.email || state.demo) return loadTrips();
   } catch (error) {
     notify(error.message);

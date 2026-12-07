@@ -80,6 +80,10 @@ h1, h2, h3, p, figure { margin: 0; }
 .trip-hero::before { content: ''; position: absolute; z-index: -1; inset: -70% -20% -90% 31%; background: repeating-radial-gradient(ellipse at 70% 56%, transparent 0 19px, #e5edc72b 19px 20px, transparent 20px 26px); transform: rotate(-13deg); }
 .trip-hero h1 { margin-block: 0 5px; font-size: clamp(1.7rem, 4vw, 3rem); font-weight: 800; line-height: 1.17; overflow-wrap: anywhere; }
 .trip-hero p { color: #edf2e6; font-size: .94rem; overflow-wrap: anywhere; }
+.trip-hero-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.invite-page { max-width: 560px; padding-block: clamp(24px, 8vw, 76px); }
+.invite-page h1 { margin-bottom: 9px; font-size: clamp(1.55rem, 4vw, 2.1rem); }
+.invite-page .landing-actions { margin-top: 16px; }
 .sections, .day-tabs { display: flex; align-items: stretch; gap: 7px; overflow-x: auto; scrollbar-width: thin; scroll-padding: 4px; }
 .sections { margin-top: 13px; border-bottom: 1px solid var(--line); padding: 2px 0; }
 .section, .day-tab { color: var(--ink); white-space: nowrap; }
@@ -195,6 +199,13 @@ dialog::backdrop { background: #102a23a0; }
 .map-search-status:empty { display: none; }
 .form-hint { color: var(--muted); margin-bottom: 6px; }
 .form-error { color: #8b3328; padding: 9px; margin-top: 9px; border-radius: 6px; background: #f7e8e1; }
+.share-invite { display: grid; justify-items: start; gap: 7px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--mint); }
+.share-invite .form-hint { margin: 0; }
+.invite-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 7px; width: 100%; }
+.share-members { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.share-members li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 4px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.sharing-controls .form-error { margin: 0; }
+.tiktok-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .modal-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 15px; }
 #toast { position: fixed; z-index: 4; bottom: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 30px); color: #fffdf7; padding: 10px 15px; border-radius: 7px; background: var(--pine-dark); opacity: 0; pointer-events: none; }
 #toast.visible { opacity: 1; }
@@ -230,6 +241,7 @@ dialog::backdrop { background: #102a23a0; }
   .trip-hero h1 { font-size: clamp(1.35rem, 6vw, 2rem); }
   .trip-hero p { font-size: .85rem; }
   .trip-hero .button { min-height: 40px; padding-inline: 8px; font-size: .85rem; }
+  .trip-hero-actions { flex-direction: column; flex-shrink: 0; }
   .section { padding-inline: 9px; }
   .panel { padding: 11px; }
   .panel-head h2 { font-size: 1.12rem; }

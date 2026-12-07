@@ -1,8 +1,10 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { linkCoordinates, shortMapsLink } from '../public/maps.js';
 
 const accessCookie = 'tripmate_access';
 const refreshCookie = 'tripmate_refresh';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const inviteToken = /^[a-f0-9]{64}$/;
 const tripFields = ['title', 'destination', 'start_date', 'end_date', 'currency'];
 const itemFields = ['kind', 'title', 'day', 'time', 'note', 'link', 'amount_cents', 'currency', 'paid_by', 'latitude', 'longitude'];
 
@@ -78,6 +80,9 @@ async function supabase(path, { method = 'GET', body, token, returning } = {}) {
   const payload = response.status === 204 ? null : await response.json().catch(() => null);
   if (response.ok) return payload;
   const code = payload?.error_code ?? payload?.code;
+  if (['trip_owner_required', 'invite_pending', 'invite_unavailable'].includes(payload?.message)) {
+    throw new ApiError(response.status, payload.message);
+  }
   if (payload?.message === 'trip_dates_exclude_items') {
     throw new ApiError(409, 'trip_dates_exclude_items');
   }
@@ -144,6 +149,15 @@ function requireId(id) {
   return id;
 }
 
+function inviteDigest(value) {
+  if (typeof value !== 'string' || !inviteToken.test(value)) throw new ApiError(400, 'invite_unavailable');
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function sharingRpc(name, body, token) {
+  return supabase('/rest/v1/rpc/' + name, { method: 'POST', body, token });
+}
+
 function authArgs(body) {
   const email = typeof body.email === 'string' ? body.email.trim() : '';
   if (!email || email.length > 254 || !email.includes('@')) throw new ApiError(400, 'invalid_input');
@@ -178,7 +192,7 @@ async function authenticate(action, body, headers) {
     throw new ApiError(502, 'connection_failed');
   }
   writeCookies(headers, session);
-  return { email: session.user.email };
+  return { email: session.user.email, userId: session.user.id ?? null };
 }
 
 async function updateData(action, body, token) {
@@ -248,7 +262,7 @@ export async function handler(req) {
     const token = await accessToken(req, headers);
     if (req.method === 'GET' && action === 'session') {
       const user = token ? await supabase('/auth/v1/user', { token }) : null;
-      return json(headers, 200, { configured: true, email: user?.email ?? null });
+      return json(headers, 200, { configured: true, email: user?.email ?? null, userId: user?.id ?? null });
     }
     if (!token) throw new ApiError(401, 'session_required');
 
@@ -260,6 +274,30 @@ export async function handler(req) {
       const tripId = requireId(url.searchParams.get('trip'));
       const items = await supabase('/rest/v1/trip_items?trip_id=eq.' + tripId + '&order=created_at.asc,id.asc', { token });
       return json(headers, 200, items);
+    }
+    if (req.method === 'GET' && action === 'sharing') {
+      const data = await sharingRpc('trip_sharing', { p_trip: requireId(url.searchParams.get('trip')) }, token);
+      return json(headers, 200, data);
+    }
+    if (req.method === 'POST' && action === 'createInvite') {
+      const { trip_id } = await requestBody(req);
+      const invite = randomBytes(32).toString('hex');
+      const expiresAt = await sharingRpc('trip_invite_create', {
+        p_trip: requireId(trip_id), p_digest: inviteDigest(invite),
+      }, token);
+      return json(headers, 200, { invite, expiresAt });
+    }
+    if (req.method === 'POST' && action === 'acceptInvite') {
+      const { invite } = await requestBody(req);
+      const tripId = await sharingRpc('trip_invite_accept', { p_digest: inviteDigest(invite) }, token);
+      return json(headers, 200, { tripId });
+    }
+    if (req.method === 'POST' && (action === 'revokeInvite' || action === 'removeMember')) {
+      const { trip_id, member_id } = await requestBody(req);
+      const params = { p_trip: requireId(trip_id) };
+      if (action === 'removeMember') params.p_member = requireId(member_id);
+      await sharingRpc(action === 'revokeInvite' ? 'trip_invite_revoke' : 'trip_member_remove', params, token);
+      return json(headers, 200, {});
     }
     if (req.method === 'POST' && ['createTrip', 'editTrip', 'deleteTrip', 'createItem', 'editItem', 'deleteItem'].includes(action)) {
       const row = await updateData(action, await requestBody(req), token);
